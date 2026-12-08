@@ -186,6 +186,10 @@ export class TexturePanel {
     this.draw()
   }
 
+  refreshThemeColors(): void {
+    this.draw()
+  }
+
   draw(): void {
     const w = this.canvas.clientWidth
     const h = this.canvas.clientHeight
@@ -201,15 +205,20 @@ export class TexturePanel {
     const dh = size.height * scale
     const x = w / 2 - dw / 2 + this.panX
     const y = h / 2 - dh / 2 + this.panY
+    const css = getComputedStyle(document.documentElement)
+    const emptyFill = css.getPropertyValue('--uv-empty').trim() || '#23262A'
+    const textColor = css.getPropertyValue('--text').trim() || '#D6D9DD'
 
     if (img) {
       this.ctx.imageSmoothingEnabled = false
       this.ctx.drawImage(img, x, y, dw, dh)
     } else {
-      this.ctx.fillStyle = 'rgba(0,0,0,0.25)'
+      this.ctx.fillStyle = emptyFill
+      this.ctx.globalAlpha = 0.85
       this.ctx.fillRect(x, y, dw, dh)
-      this.ctx.fillStyle = '#ddd'
-      this.ctx.font = '20px sans-serif'
+      this.ctx.globalAlpha = 1
+      this.ctx.fillStyle = textColor
+      this.ctx.font = '500 20px Inter, Segoe UI, sans-serif'
       this.ctx.textAlign = 'center'
       this.ctx.fillText(`Slot ${this.selectedSlot}`, x + dw / 2, y + dh / 2)
     }
@@ -325,11 +334,14 @@ export class TexturePanel {
   }
 
   private drawChecker(w: number, h: number): void {
+    const css = getComputedStyle(document.documentElement)
+    const a = css.getPropertyValue('--uv-check-a').trim() || '#1C1E21'
+    const b = css.getPropertyValue('--uv-check-b').trim() || '#17191C'
     const s = 12
     for (let y = 0; y < h; y += s) {
       for (let x = 0; x < w; x += s) {
         const on = (x / s + y / s) % 2 === 0
-        this.ctx.fillStyle = on ? '#3a3a3a' : '#2a2a2a'
+        this.ctx.fillStyle = on ? a : b
         this.ctx.fillRect(x, y, s, s)
       }
     }

@@ -5,8 +5,10 @@ import { assertOutsideGameDir } from './assertOutsideGameDir'
 import {
   DEFAULT_GAME_DIR,
   LIGHTING_MODES,
+  UI_THEMES,
   type AppConfig,
-  type LightingMode
+  type LightingMode,
+  type UiTheme
 } from '@shared/types'
 
 const CONFIG_FILE = 'config.json'
@@ -21,11 +23,18 @@ function parseLightingMode(v: unknown): LightingMode {
     : 'matte'
 }
 
+function parseUiTheme(v: unknown): UiTheme {
+  return typeof v === 'string' && (UI_THEMES as string[]).includes(v)
+    ? (v as UiTheme)
+    : 'unreal'
+}
+
 export function loadConfig(): AppConfig {
   const defaults: AppConfig = {
     gameDir: DEFAULT_GAME_DIR,
     lastExportDir: null,
-    lightingMode: 'matte'
+    lightingMode: 'matte',
+    uiTheme: 'unreal'
   }
   try {
     const raw = fs.readFileSync(configPath(), 'utf8')
@@ -36,7 +45,8 @@ export function loadConfig(): AppConfig {
         typeof parsed.lastExportDir === 'string' && parsed.lastExportDir
           ? parsed.lastExportDir
           : null,
-      lightingMode: parseLightingMode(parsed.lightingMode)
+      lightingMode: parseLightingMode(parsed.lightingMode),
+      uiTheme: parseUiTheme(parsed.uiTheme)
     }
   } catch {
     return defaults

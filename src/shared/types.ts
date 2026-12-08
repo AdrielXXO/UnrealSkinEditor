@@ -25,13 +25,17 @@ export const PLAYER_MESHES: PlayerMeshInfo[] = [
 
 export type LightingMode = 'matte' | 'shiny' | 'unlit'
 
+export type UiTheme = 'unreal' | 'classic'
+
 export interface AppConfig {
   gameDir: string
   lastExportDir: string | null
   lightingMode: LightingMode
+  uiTheme: UiTheme
 }
 
 export const LIGHTING_MODES: LightingMode[] = ['matte', 'shiny', 'unlit']
+export const UI_THEMES: UiTheme[] = ['unreal', 'classic']
 
 export interface PackageMeshSummary {
   objectName: string

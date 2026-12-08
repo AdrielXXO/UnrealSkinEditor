@@ -1,5 +1,8 @@
+import '@fontsource/inter/latin-400.css'
+import '@fontsource/inter/latin-500.css'
+import '@fontsource/inter/latin-600.css'
 import './style.css'
-import type { LightingMode, MeshData, PackageScanResult } from '@shared/types'
+import type { LightingMode, MeshData, PackageScanResult, UiTheme } from '@shared/types'
 import { packageStartsWithMesh, prettyDesc, resolvePlayerMeshInfo, sanitizeSkinName } from '@shared/names'
 import { loadMeshFromPackageBuffer, summarizePackageMeshes } from './reader/convertMesh'
 import { MeshViewer } from './viewer/MeshViewer'
@@ -17,8 +20,15 @@ app.innerHTML = `
     <button id="btnScan" type="button" class="primary">Escanear System</button>
     <button id="btnSpike" type="button">Spike Fase 0</button>
     <button id="btnExport" type="button" class="primary" disabled>Exportar skin…</button>
+    <label>Tema
+      <select id="themeSelect">
+        <option value="unreal">Unreal</option>
+        <option value="classic">Clásico</option>
+      </select>
+    </label>
   </header>
   <aside class="sidebar">
+    <div class="section-title">Paquetes y meshes</div>
     <div class="progress" id="scanProgress"></div>
     <div class="mesh-search">
       <input id="meshSearch" type="search" placeholder="Buscar mesh…" autocomplete="off" spellcheck="false" />
@@ -34,7 +44,7 @@ app.innerHTML = `
       <button id="btnAutoRot" type="button">Auto-rotar</button>
       <label><input id="chkWire" type="checkbox" /> Wireframe</label>
       <label><input id="chkGrid" type="checkbox" checked /> Grilla</label>
-      <label>Fondo <input id="bgColor" type="color" value="#1a1d24" /></label>
+      <label>Fondo <input id="bgColor" type="color" value="#121315" /></label>
       <label>Iluminación
         <select id="lightMode">
           <option value="matte">Sin brillo (mate)</option>
@@ -76,6 +86,7 @@ app.innerHTML = `
       </select>
       <button id="btnUvExport" type="button">Plantilla UV</button>
     </div>
+    <div class="section-title">Slots</div>
     <div id="slotList" class="slot-list"></div>
     <div id="texWarn" class="warn"></div>
     <div id="texCanvasWrap"><canvas id="texCanvas"></canvas></div>
@@ -136,16 +147,45 @@ const meshSearchClear = document.getElementById('meshSearchClear')!
 function log(msg: string, cls?: string): void {
   const line = document.createElement('div')
   if (cls) line.className = cls
-  line.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`
+  const time = document.createElement('span')
+  time.className = 'log-time'
+  time.textContent = `[${new Date().toLocaleTimeString()}] `
+  line.appendChild(time)
+  line.appendChild(document.createTextNode(msg))
   logEl.appendChild(line)
   logEl.scrollTop = logEl.scrollHeight
   console.log(msg)
+}
+
+let userPickedBackground = false
+
+function themeDefaults(theme: UiTheme): {
+  bg: string
+  gridCenter: number
+  gridLine: number
+} {
+  if (theme === 'classic') {
+    return { bg: '#1a1d24', gridCenter: 0x444444, gridLine: 0x2a2a2a }
+  }
+  return { bg: '#121315', gridCenter: 0x2a2d31, gridLine: 0x1e2124 }
 }
 
 const viewer = new MeshViewer(document.getElementById('viewport') as HTMLCanvasElement)
 const texPanel = new TexturePanel(document.getElementById('texCanvas') as HTMLCanvasElement)
 texPanel.setDropZone(document.getElementById('texCanvasWrap')!)
 texPanel.getPathForFile = (file) => api.getPathForFile(file)
+
+function applyTheme(theme: UiTheme, updateBg = true): void {
+  document.documentElement.dataset.theme = theme
+  const defaults = themeDefaults(theme)
+  viewer.setGridColors(defaults.gridCenter, defaults.gridLine)
+  if (updateBg && !userPickedBackground) {
+    const bgInput = document.getElementById('bgColor') as HTMLInputElement
+    bgInput.value = defaults.bg
+    viewer.setBackground(defaults.bg)
+  }
+  texPanel.refreshThemeColors()
+}
 
 let packages: PackageScanResult[] = []
 let currentMesh: MeshData | null = null
@@ -188,6 +228,9 @@ async function refreshConfig(): Promise<void> {
   const lightSel = document.getElementById('lightMode') as HTMLSelectElement
   lightSel.value = cfg.lightingMode
   viewer.setLightingMode(cfg.lightingMode)
+  const themeSel = document.getElementById('themeSelect') as HTMLSelectElement
+  themeSel.value = cfg.uiTheme
+  applyTheme(cfg.uiTheme)
 }
 
 function totalMeshCount(): number {
@@ -242,7 +285,7 @@ function renderPackages(): void {
         const item = document.createElement('div')
         const key = meshKey(pkg.packagePath, m.objectName)
         item.className = 'mesh-item' + (key === activeMeshKey ? ' active' : '')
-        item.innerHTML = `${highlightMatch(m.objectName, q)} <span style="color:var(--muted)">(${escapeHtml(m.className)})</span>`
+        item.innerHTML = `${highlightMatch(m.objectName, q)} <span class="mesh-class">(${escapeHtml(m.className)})</span>`
         item.addEventListener('click', () => {
           void selectMesh(pkg.packagePath, m.objectName, m.className)
         })
@@ -344,7 +387,7 @@ function refreshSlotsUi(): void {
     const el = document.createElement('div')
     el.className = 'slot-item' + (slot.index === texPanel.selectedSlot ? ' active' : '')
     const size = slot.width > 0 ? `${slot.width}×${slot.height}` : 'sin textura'
-    el.innerHTML = `<strong>Slot ${slot.index}</strong> · ${slot.defaultName ?? '(sin textura)'} · ${size}<br/><span style="color:var(--muted)">${slot.pngPath ?? 'Arrastrá o cargá una textura'}${slot.lastReload ? ` · recargado ${slot.lastReload}` : ''}${slot.error ? ` · ${slot.error}` : ''}</span>`
+    el.innerHTML = `<strong>Slot ${slot.index}</strong> · ${slot.defaultName ?? '(sin textura)'} · ${size}<br/><span class="slot-meta">${slot.pngPath ?? 'Arrastrá o cargá una textura'}${slot.lastReload ? ` · recargado ${slot.lastReload}` : ''}${slot.error ? ` · ${slot.error}` : ''}</span>`
     el.addEventListener('click', () => {
       texPanel.selectSlot(slot.index)
       refreshSlotsUi()
@@ -523,7 +566,13 @@ document.getElementById('chkGrid')!.addEventListener('change', (e) => {
   viewer.setGridVisible((e.target as HTMLInputElement).checked)
 })
 document.getElementById('bgColor')!.addEventListener('input', (e) => {
+  userPickedBackground = true
   viewer.setBackground((e.target as HTMLInputElement).value)
+})
+document.getElementById('themeSelect')!.addEventListener('change', async (e) => {
+  const theme = (e.target as HTMLSelectElement).value as UiTheme
+  applyTheme(theme)
+  await api.setConfig({ uiTheme: theme })
 })
 document.getElementById('lightMode')!.addEventListener('change', async (e) => {
   const mode = (e.target as HTMLSelectElement).value as LightingMode

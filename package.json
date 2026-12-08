@@ -15,6 +15,7 @@
     "postinstall": "node node_modules/electron/install.js"
   },
   "dependencies": {
+    "@fontsource/inter": "^5.3.1",
     "chokidar": "^4.0.3",
     "three": "^0.187.0"
   },

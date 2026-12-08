@@ -52,6 +52,8 @@ export class MeshViewer {
 
   private meshRoot = new THREE.Group()
   private grid: THREE.GridHelper
+  private gridCenterColor = 0x2a2d31
+  private gridLineColor = 0x1e2124
   private animId = 0
   private meshData: MeshData | null = null
   private groups: Array<{
@@ -86,7 +88,7 @@ export class MeshViewer {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
 
     this.scene = new THREE.Scene()
-    this.scene.background = new THREE.Color(0x1a1d24)
+    this.scene.background = new THREE.Color(0x121315)
     this.scene.add(this.meshRoot)
 
     this.camera = new THREE.PerspectiveCamera(45, 1, 1, 10000)
@@ -104,7 +106,7 @@ export class MeshViewer {
     dir.position.set(60, 120, 40)
     this.scene.add(ambient, dir)
 
-    this.grid = new THREE.GridHelper(200, 20, 0x444444, 0x2a2a2a)
+    this.grid = new THREE.GridHelper(200, 20, this.gridCenterColor, this.gridLineColor)
     this.scene.add(this.grid)
 
     this.placeholderTex = this.makePlaceholderTexture()
@@ -114,6 +116,20 @@ export class MeshViewer {
 
   setBackground(hex: string): void {
     this.scene.background = new THREE.Color(hex)
+  }
+
+  setGridColors(centerHex: number, lineHex: number): void {
+    this.gridCenterColor = centerHex
+    this.gridLineColor = lineHex
+    const visible = this.grid.visible
+    this.scene.remove(this.grid)
+    this.grid.geometry.dispose()
+    const mats = this.grid.material
+    if (Array.isArray(mats)) mats.forEach((m) => m.dispose())
+    else mats.dispose()
+    this.grid = new THREE.GridHelper(200, 20, centerHex, lineHex)
+    this.grid.visible = visible
+    this.scene.add(this.grid)
   }
 
   setGridVisible(v: boolean): void {
