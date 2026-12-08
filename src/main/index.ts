@@ -1,0 +1,153 @@
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { AppConfig, ExportSkinRequest } from '@shared/types'
+import { assertOutsideGameDir } from './assertOutsideGameDir'
+import { loadConfig, saveConfig } from './config'
+import { exportSkinPackage } from './exportSkin'
+import { readPackageBuffer, scanSystemPackages } from './scanPackages'
+import { stopPngWatcher, watchPngFile } from './watcher'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+
+let mainWindow: BrowserWindow | null = null
+let config = loadConfig()
+
+function createWindow(): void {
+  mainWindow = new BrowserWindow({
+    width: 1400,
+    height: 900,
+    minWidth: 1100,
+    minHeight: 700,
+    title: 'UnrealSkinEditor',
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/index.mjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false
+    }
+  })
+
+  if (process.env.ELECTRON_RENDERER_URL) {
+    void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL)
+  } else {
+    void mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
+  }
+
+  mainWindow.on('closed', () => {
+    mainWindow = null
+  })
+}
+
+function registerIpc(): void {
+  ipcMain.handle('config:get', () => config)
+
+  ipcMain.handle('config:set', (_e, partial: Partial<AppConfig>) => {
+    config = { ...config, ...partial }
+    saveConfig(config)
+    return config
+  })
+
+  ipcMain.handle('dialog:chooseGameDir', async () => {
+    const res = await dialog.showOpenDialog(mainWindow!, {
+      title: 'Carpeta del juego (Unreal Gold)',
+      properties: ['openDirectory']
+    })
+    if (res.canceled || !res.filePaths[0]) return null
+    config = { ...config, gameDir: res.filePaths[0] }
+    saveConfig(config)
+    return config.gameDir
+  })
+
+  ipcMain.handle('dialog:chooseExportDir', async () => {
+    const res = await dialog.showOpenDialog(mainWindow!, {
+      title: 'Carpeta de salida de la skin',
+      defaultPath: config.lastExportDir ?? app.getPath('desktop'),
+      properties: ['openDirectory', 'createDirectory']
+    })
+    if (res.canceled || !res.filePaths[0]) return null
+    const dir = res.filePaths[0]
+    assertOutsideGameDir(dir, config.gameDir)
+    config = { ...config, lastExportDir: dir }
+    saveConfig(config)
+    return dir
+  })
+
+  ipcMain.handle('dialog:choosePng', async () => {
+    const res = await dialog.showOpenDialog(mainWindow!, {
+      title: 'Cargar PNG',
+      filters: [{ name: 'PNG', extensions: ['png'] }],
+      properties: ['openFile']
+    })
+    if (res.canceled || !res.filePaths[0]) return null
+    return res.filePaths[0]
+  })
+
+  ipcMain.handle('dialog:saveUvTemplate', async (_e, defaultName: string) => {
+    const res = await dialog.showSaveDialog(mainWindow!, {
+      title: 'Exportar plantilla UV',
+      defaultPath: path.join(config.lastExportDir ?? app.getPath('desktop'), defaultName),
+      filters: [{ name: 'PNG', extensions: ['png'] }]
+    })
+    if (res.canceled || !res.filePath) return null
+    assertOutsideGameDir(res.filePath, config.gameDir)
+    return res.filePath
+  })
+
+  ipcMain.handle('fs:readFile', async (_e, filePath: string) => {
+    const buf = fs.readFileSync(filePath)
+    return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)
+  })
+
+  ipcMain.handle('fs:writeFile', async (_e, filePath: string, data: ArrayBuffer) => {
+    assertOutsideGameDir(filePath, config.gameDir)
+    fs.writeFileSync(filePath, Buffer.from(data))
+  })
+
+  ipcMain.handle('fs:readPackage', async (_e, packagePath: string) => {
+    return readPackageBuffer(packagePath)
+  })
+
+  ipcMain.handle('packages:scanSystem', async (event) => {
+    return scanSystemPackages(config.gameDir, (done, total, current) => {
+      event.sender.send('packages:scanProgress', { done, total, current })
+    })
+  })
+
+  ipcMain.handle('watcher:start', (_e, filePath: string) => {
+    watchPngFile(filePath, mainWindow)
+  })
+
+  ipcMain.handle('watcher:stop', () => {
+    stopPngWatcher()
+  })
+
+  ipcMain.handle('export:skin', async (_e, req: ExportSkinRequest) => {
+    assertOutsideGameDir(req.outputDir, config.gameDir)
+    const result = await exportSkinPackage(req, config.gameDir)
+    config = { ...config, lastExportDir: req.outputDir }
+    saveConfig(config)
+    return result
+  })
+
+  ipcMain.handle('shell:openPath', async (_e, p: string) => {
+    return shell.openPath(p)
+  })
+
+  ipcMain.handle('app:getDesktop', () => app.getPath('desktop'))
+  ipcMain.handle('app:getUserData', () => app.getPath('userData'))
+}
+
+app.whenReady().then(() => {
+  registerIpc()
+  createWindow()
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  })
+})
+
+app.on('window-all-closed', () => {
+  stopPngWatcher()
+  if (process.platform !== 'darwin') app.quit()
+})

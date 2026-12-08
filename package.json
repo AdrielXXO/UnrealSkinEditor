@@ -1,0 +1,29 @@
+{
+  "name": "unreal-skin-editor",
+  "version": "0.1.0",
+  "description": "Editor de skins para Unreal Gold 227 (OldUnreal)",
+  "main": "./out/main/index.js",
+  "author": "UnrealSkinEditor",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "preview": "electron-vite preview",
+    "postinstall": "node node_modules/electron/install.js"
+  },
+  "dependencies": {
+    "chokidar": "^4.0.3",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "@types/three": "^0.187.0",
+    "electron": "^45.6.1",
+    "electron-vite": "^6.0.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.2"
+  }
+}

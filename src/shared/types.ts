@@ -1,0 +1,131 @@
+export const DEFAULT_GAME_DIR = 'C:\\UnrealGold'
+
+export type PlayerMeshId =
+  | 'Female1'
+  | 'Female2'
+  | 'Male1'
+  | 'Male2'
+  | 'Male3'
+  | 'sktrooper'
+
+export interface PlayerMeshInfo {
+  mesh: PlayerMeshId
+  folder: string
+  package: string
+}
+
+export const PLAYER_MESHES: PlayerMeshInfo[] = [
+  { mesh: 'Female1', folder: 'Female1', package: 'Female1Custom' },
+  { mesh: 'Female2', folder: 'Female2', package: 'Female2Custom' },
+  { mesh: 'Male1', folder: 'Male1', package: 'Male1Custom' },
+  { mesh: 'Male2', folder: 'Male2', package: 'Male2Custom' },
+  { mesh: 'Male3', folder: 'Male3', package: 'Male3Custom' },
+  { mesh: 'sktrooper', folder: 'SkaarjPlayer', package: 'SkTrooperCustom' }
+]
+
+export interface AppConfig {
+  gameDir: string
+  lastExportDir: string | null
+}
+
+export interface PackageMeshSummary {
+  objectName: string
+  className: string
+  packageName: string
+  exportIndex: number
+}
+
+export interface PackageScanResult {
+  packagePath: string
+  packageFile: string
+  size: number
+  mtimeMs: number
+  version: number | null
+  meshCount: number
+  skeletalSkipped: number
+  meshes: PackageMeshSummary[]
+  error: string | null
+}
+
+export interface MeshTriangleData {
+  vertexIndex1: number
+  vertexIndex2: number
+  vertexIndex3: number
+  u1: number
+  v1: number
+  u2: number
+  v2: number
+  u3: number
+  v3: number
+  flags: number
+  textureIndex: number
+}
+
+export interface MeshAnimSequenceData {
+  name: string
+  group: string
+  startFrame: number
+  frameCount: number
+  rate: number
+}
+
+export interface MeshTextureRef {
+  index: number
+  name: string | null
+  className: string | null
+  packageName: string | null
+}
+
+export interface MeshGeometrySource {
+  kind: 'triangles' | 'lod-faces'
+  note: string | null
+}
+
+export interface MeshData {
+  objectName: string
+  className: string
+  packagePath: string
+  packageVersion: number
+  frameVerts: number
+  animFrames: number
+  /** frames * frameVerts * 3, Unreal axes (X,Y,Z) */
+  vertices: Float32Array
+  triangles: MeshTriangleData[]
+  sequences: MeshAnimSequenceData[]
+  textures: MeshTextureRef[]
+  scale: { x: number; y: number; z: number }
+  origin: { x: number; y: number; z: number }
+  rotationOrigin: { pitch: number; yaw: number; roll: number }
+  geometrySource: MeshGeometrySource
+  polyFlagNames: string[][]
+}
+
+export interface ExportSkinRequest {
+  skinType: 'player' | 'monster'
+  skinName: string
+  description: string
+  packageName: string
+  meshName: string
+  folderName: string
+  outputDir: string
+  pngSourceDir: string
+  slots: Array<{
+    slotIndex: number
+    pngPath: string
+    hasAlpha: boolean
+  }>
+}
+
+export interface ExportSkinResult {
+  rootDir: string
+  packageName: string
+  skinName: string
+  files: string[]
+}
+
+export interface WatcherEvent {
+  path: string
+  kind: 'change' | 'add' | 'unlink' | 'error'
+  message?: string
+  timestamp: number
+}

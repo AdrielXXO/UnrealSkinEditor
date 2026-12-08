@@ -1,0 +1,18 @@
+node_modules/
+out/
+dist/
+release/
+tmp/
+*.log
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+
+# Vendor: keep source + license; skip demos/tests/built artifacts
+vendor/unreal-package-reader/demo/
+vendor/unreal-package-reader/dist/
+vendor/unreal-package-reader/legacy/
+vendor/unreal-package-reader/test/
+vendor/unreal-package-reader/node_modules/
+
