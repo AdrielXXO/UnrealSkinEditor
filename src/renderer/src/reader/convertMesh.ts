@@ -5,6 +5,7 @@ import type {
   MeshTextureRef,
   MeshTriangleData
 } from '@shared/types'
+import { bakeMeshVertices, type Vec3 } from './meshTransform'
 
 type LodLike = {
   faces?: Array<{
@@ -15,12 +16,28 @@ type LodLike = {
   }>
   wedges?: Array<{ vertex_index: number; s: number; t: number }>
   materials?: Array<{ flags: number; texture_index: number }>
+  special_vertices?: number
+  remap_anim_vertices?: number[]
+  old_frame_verts?: number
+  frame_verts?: number
 }
 
-function trianglesFromLodFaces(data: LodLike): MeshTriangleData[] {
+function safeScale(scale: Vec3): Vec3 {
+  return {
+    x: scale.x || 1,
+    y: scale.y || 1,
+    z: scale.z || 1
+  }
+}
+
+function trianglesFromLodFaces(
+  data: LodLike,
+  specialVerts: number
+): MeshTriangleData[] {
   const faces = data.faces ?? []
   const wedges = data.wedges ?? []
   const materials = data.materials ?? []
+  const frameVerts = data.frame_verts ?? 0
   const out: MeshTriangleData[] = []
 
   for (const face of faces) {
@@ -28,11 +45,15 @@ function trianglesFromLodFaces(data: LodLike): MeshTriangleData[] {
     const w2 = wedges[face.wedge_index_2]
     const w3 = wedges[face.wedge_index_3]
     if (!w1 || !w2 || !w3) continue
+    const i1 = w1.vertex_index + specialVerts
+    const i2 = w2.vertex_index + specialVerts
+    const i3 = w3.vertex_index + specialVerts
+    if (i1 >= frameVerts || i2 >= frameVerts || i3 >= frameVerts) continue
     const mat = materials[face.material_index] ?? { flags: 0, texture_index: 0 }
     out.push({
-      vertexIndex1: w1.vertex_index,
-      vertexIndex2: w2.vertex_index,
-      vertexIndex3: w3.vertex_index,
+      vertexIndex1: i1,
+      vertexIndex2: i2,
+      vertexIndex3: i3,
       u1: w1.s,
       v1: w1.t,
       u2: w2.s,
@@ -46,22 +67,16 @@ function trianglesFromLodFaces(data: LodLike): MeshTriangleData[] {
   return out
 }
 
-function packVertices(
-  vertices: Array<{ x: number; y: number; z: number }>,
-  frameVerts: number,
-  animFrames: number
-): Float32Array {
-  const expected = frameVerts * animFrames
-  const count = Math.min(vertices.length, expected)
-  const out = new Float32Array(expected * 3)
-  for (let i = 0; i < count; i++) {
-    const v = vertices[i]
-    const o = i * 3
-    out[o] = v.x
-    out[o + 1] = v.y
-    out[o + 2] = v.z
+function frame0HeightUu(vertices: Float32Array, frameVerts: number): number {
+  if (frameVerts <= 0 || vertices.length < 3) return 0
+  let minZ = Infinity
+  let maxZ = -Infinity
+  for (let i = 0; i < frameVerts; i++) {
+    const z = vertices[i * 3 + 2]
+    if (z < minZ) minZ = z
+    if (z > maxZ) maxZ = z
   }
-  return out
+  return maxZ - minZ
 }
 
 export async function loadMeshFromPackageBuffer(
@@ -115,6 +130,20 @@ export async function loadMeshFromPackageBuffer(
     rotation_origin: { pitch: number; yaw: number; roll: number }
   } & LodLike
 
+  const specialVerts = raw.special_vertices ?? 0
+  const scale = safeScale(raw.scale)
+  const vertices = bakeMeshVertices(
+    raw.vertices,
+    raw.frame_verts,
+    raw.anim_frames,
+    raw.origin,
+    scale,
+    raw.rotation_origin,
+    raw.remap_anim_vertices ?? [],
+    raw.old_frame_verts ?? 0
+  )
+  const altoF0 = frame0HeightUu(vertices, raw.frame_verts)
+
   let triangles: MeshTriangleData[]
   let geometrySource: MeshData['geometrySource']
 
@@ -132,13 +161,20 @@ export async function loadMeshFromPackageBuffer(
       flags: t.flags,
       textureIndex: t.texture_index
     }))
-    geometrySource = { kind: 'triangles', note: null }
+    geometrySource = {
+      kind: 'triangles',
+      note: `specialVerts=${specialVerts}, alto f0=${altoF0.toFixed(1)} uu`
+    }
   } else if (raw.faces && raw.faces.length > 0) {
     // 227 LodMesh: triangles[] vacío; faces/wedges sí tienen geometría.
-    triangles = trianglesFromLodFaces(raw)
+    // special_faces = arma invisible: no se usan.
+    triangles = trianglesFromLodFaces(
+      { ...raw, frame_verts: raw.frame_verts },
+      specialVerts
+    )
     geometrySource = {
       kind: 'lod-faces',
-      note: `triangles vacío (${raw.triangles?.length ?? 0}); geometría desde faces/wedges (${raw.faces.length} caras, ${raw.wedges?.length ?? 0} wedges).`
+      note: `triangles vacío (${raw.triangles?.length ?? 0}); geometría desde faces/wedges (${raw.faces.length} caras, ${raw.wedges?.length ?? 0} wedges), specialVerts=${specialVerts}, alto f0=${altoF0.toFixed(1)} uu`
     }
   } else {
     throw new Error(
@@ -173,13 +209,14 @@ export async function loadMeshFromPackageBuffer(
     packageVersion: reader.version,
     frameVerts: raw.frame_verts,
     animFrames: raw.anim_frames,
-    vertices: packVertices(raw.vertices, raw.frame_verts, raw.anim_frames),
+    vertices,
     triangles,
     sequences,
     textures,
     scale: raw.scale,
     origin: raw.origin,
     rotationOrigin: raw.rotation_origin,
+    specialVerts,
     geometrySource,
     polyFlagNames
   }
@@ -230,6 +267,7 @@ export async function summarizePackageMeshes(
         anim_sequences: unknown[]
         faces?: unknown[]
         wedges?: unknown[]
+        special_vertices?: number
       }
       const triCount =
         d.triangles?.length > 0 ? d.triangles.length : (d.faces?.length ?? 0)
@@ -243,7 +281,7 @@ export async function summarizePackageMeshes(
         geometryNote:
           d.triangles?.length > 0
             ? null
-            : `triangles=0; faces=${d.faces?.length ?? 0}`
+            : `triangles=0; faces=${d.faces?.length ?? 0}; specialVerts=${d.special_vertices ?? 0}`
       })
     } catch (err) {
       meshes.push({

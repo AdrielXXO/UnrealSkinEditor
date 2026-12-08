@@ -323,12 +323,7 @@ export class MeshViewer {
   }
 
   private applyRootScale(): void {
-    const data = this.meshData
-    if (!data) return
-    const sx = (data.scale.x || 1) * this.drawScale
-    const sy = (data.scale.z || 1) * this.drawScale
-    const sz = (data.scale.y || 1) * this.drawScale
-    this.meshRoot.scale.set(sx, sy, sz)
+    this.meshRoot.scale.setScalar(this.drawScale)
   }
 
   private pushTriangle(g: GroupBuild, data: MeshData, tri: MeshTriangleData): void {

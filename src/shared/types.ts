@@ -88,7 +88,7 @@ export interface MeshData {
   packageVersion: number
   frameVerts: number
   animFrames: number
-  /** frames * frameVerts * 3, Unreal axes (X,Y,Z) */
+  /** frames * frameVerts * 3, unidades de Unreal ya transformadas (Origin, Scale, RotOrigin), ejes Unreal (X adelante, Y derecha, Z arriba) */
   vertices: Float32Array
   triangles: MeshTriangleData[]
   sequences: MeshAnimSequenceData[]
@@ -96,6 +96,7 @@ export interface MeshData {
   scale: { x: number; y: number; z: number }
   origin: { x: number; y: number; z: number }
   rotationOrigin: { pitch: number; yaw: number; roll: number }
+  specialVerts: number
   geometrySource: MeshGeometrySource
   polyFlagNames: string[][]
 }
