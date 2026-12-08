@@ -20,6 +20,11 @@ app.innerHTML = `
   </header>
   <aside class="sidebar">
     <div class="progress" id="scanProgress"></div>
+    <div class="mesh-search">
+      <input id="meshSearch" type="search" placeholder="Buscar mesh…" autocomplete="off" spellcheck="false" />
+      <button id="meshSearchClear" type="button" title="Limpiar">×</button>
+      <span id="meshSearchCount"></span>
+    </div>
     <div id="packageList"></div>
   </aside>
   <main class="center">
@@ -52,10 +57,11 @@ app.innerHTML = `
   </main>
   <aside class="right">
     <div class="tex-toolbar">
-      <button id="btnLoadPng" type="button">Cargar PNG…</button>
+      <button id="btnLoadTexture" type="button" class="primary">Cargar textura…</button>
       <label><input id="chkUv" type="checkbox" checked /> UV</label>
+      <label><input id="chkUvOutline" type="checkbox" checked /> Borde</label>
       <input id="uvColor" type="color" value="#00e5ff" />
-      <label>Opac. <input id="uvOpacity" type="range" min="0.1" max="1" step="0.05" value="0.85" /></label>
+      <label>Opac. <input id="uvOpacity" type="range" min="0" max="1" step="0.05" value="0.85" /></label>
       <select id="uvSize">
         <option value="512">512</option>
         <option value="1024" selected>1024</option>
@@ -116,6 +122,9 @@ const scanProgress = document.getElementById('scanProgress')!
 const gamePathEl = document.getElementById('gamePath')!
 const slotList = document.getElementById('slotList')!
 const texWarn = document.getElementById('texWarn')!
+const meshSearchInput = document.getElementById('meshSearch') as HTMLInputElement
+const meshSearchCount = document.getElementById('meshSearchCount')!
+const meshSearchClear = document.getElementById('meshSearchClear')!
 
 function log(msg: string, cls?: string): void {
   const line = document.createElement('div')
@@ -128,48 +137,125 @@ function log(msg: string, cls?: string): void {
 
 const viewer = new MeshViewer(document.getElementById('viewport') as HTMLCanvasElement)
 const texPanel = new TexturePanel(document.getElementById('texCanvas') as HTMLCanvasElement)
+texPanel.setDropZone(document.getElementById('texCanvasWrap')!)
+texPanel.getPathForFile = (file) => api.getPathForFile(file)
 
 let packages: PackageScanResult[] = []
 let currentMesh: MeshData | null = null
 let currentPackagePath: string | null = null
-const watchedSlot = { index: -1, path: null as string | null }
+let activeMeshKey: string | null = null
+const openPackages = new Set<string>()
 const packageBuffers = new Map<string, ArrayBuffer>()
+const slotWatchPaths = new Map<number, string>()
+
+function meshKey(packagePath: string, objectName: string): string {
+  return `${packagePath}::${objectName}`
+}
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
+function highlightMatch(name: string, query: string): string {
+  if (!query) return escapeHtml(name)
+  const lower = name.toLowerCase()
+  const q = query.toLowerCase()
+  const idx = lower.indexOf(q)
+  if (idx < 0) return escapeHtml(name)
+  return (
+    escapeHtml(name.slice(0, idx)) +
+    '<mark>' +
+    escapeHtml(name.slice(idx, idx + q.length)) +
+    '</mark>' +
+    escapeHtml(name.slice(idx + q.length))
+  )
+}
 
 async function refreshConfig(): Promise<void> {
   const cfg = await api.getConfig()
   gamePathEl.textContent = cfg.gameDir
 }
 
+function totalMeshCount(): number {
+  return packages.reduce((n, p) => n + (p.error ? 0 : p.meshes.length), 0)
+}
+
 function renderPackages(): void {
+  const query = meshSearchInput.value.trim()
+  const q = query.toLowerCase()
   packageList.innerHTML = ''
+
+  let matchCount = 0
+  const total = totalMeshCount()
+
   for (const pkg of packages) {
     if (!pkg.error && pkg.meshCount === 0) continue
+
+    const pkgMatch =
+      q.length > 0 &&
+      (q.includes('.u') || pkg.packageFile.toLowerCase().includes(q))
+
+    const meshes = pkg.error
+      ? []
+      : pkg.meshes.filter((m) => {
+          if (!q) return true
+          if (pkgMatch) return true
+          return m.objectName.toLowerCase().includes(q)
+        })
+
+    if (q && !pkg.error && meshes.length === 0 && !pkgMatch) continue
+    if (q && pkg.error && !pkg.packageFile.toLowerCase().includes(q)) continue
+
+    matchCount += meshes.length
+
     const el = document.createElement('div')
-    el.className = 'pkg'
+    const forceOpen = q.length > 0
+    const isOpen = forceOpen || openPackages.has(pkg.packagePath)
+    el.className = 'pkg' + (isOpen ? ' open' : '')
+
     const head = document.createElement('div')
     head.className = 'pkg-head' + (pkg.error ? ' error' : '')
-    head.innerHTML = `<span>${pkg.packageFile}</span><span>${
-      pkg.error ? 'error' : `${pkg.meshCount} mesh`
+    head.innerHTML = `<span>${escapeHtml(pkg.packageFile)}</span><span>${
+      pkg.error ? 'error' : `${meshes.length}${q ? ` / ${pkg.meshCount}` : ''} mesh`
     }${pkg.skeletalSkipped ? ` · ${pkg.skeletalSkipped} skel omit.` : ''}</span>`
+
     const body = document.createElement('div')
     body.className = 'pkg-body'
     if (pkg.error) {
       body.textContent = pkg.error
     } else {
-      for (const m of pkg.meshes) {
+      for (const m of meshes) {
         const item = document.createElement('div')
-        item.className = 'mesh-item'
-        item.textContent = `${m.objectName} (${m.className})`
+        const key = meshKey(pkg.packagePath, m.objectName)
+        item.className = 'mesh-item' + (key === activeMeshKey ? ' active' : '')
+        item.innerHTML = `${highlightMatch(m.objectName, q)} <span style="color:var(--muted)">(${escapeHtml(m.className)})</span>`
         item.addEventListener('click', () => {
-          void selectMesh(pkg.packagePath, m.objectName, m.className, item)
+          void selectMesh(pkg.packagePath, m.objectName, m.className)
         })
         body.appendChild(item)
       }
     }
-    head.addEventListener('click', () => el.classList.toggle('open'))
+
+    head.addEventListener('click', () => {
+      if (forceOpen) return
+      if (openPackages.has(pkg.packagePath)) openPackages.delete(pkg.packagePath)
+      else openPackages.add(pkg.packagePath)
+      el.classList.toggle('open')
+    })
     el.appendChild(head)
     el.appendChild(body)
     packageList.appendChild(el)
+  }
+
+  if (q) {
+    meshSearchCount.textContent =
+      matchCount === 0 ? '0 resultados' : `${matchCount} de ${total} meshes`
+  } else {
+    meshSearchCount.textContent = ''
   }
 }
 
@@ -185,12 +271,13 @@ async function getPackageBuffer(packagePath: string): Promise<ArrayBuffer> {
 async function selectMesh(
   packagePath: string,
   objectName: string,
-  className: string,
-  itemEl?: HTMLElement
+  className: string
 ): Promise<void> {
   try {
-    document.querySelectorAll('.mesh-item.active').forEach((e) => e.classList.remove('active'))
-    itemEl?.classList.add('active')
+    await api.stopWatcher()
+    slotWatchPaths.clear()
+    activeMeshKey = meshKey(packagePath, objectName)
+    renderPackages()
     log(`Cargando ${objectName} desde ${packagePath}…`)
     const buf = await getPackageBuffer(packagePath)
     const mesh = await loadMeshFromPackageBuffer(buf, packagePath, objectName, className)
@@ -242,28 +329,33 @@ function updateFrameUi(): void {
 
 function refreshSlotsUi(): void {
   slotList.innerHTML = ''
-  texWarn.textContent = ''
+  const warns: string[] = []
   for (const slot of texPanel.getSlots()) {
     const el = document.createElement('div')
     el.className = 'slot-item' + (slot.index === texPanel.selectedSlot ? ' active' : '')
-    const size =
-      slot.width > 0 ? `${slot.width}×${slot.height}` : 'sin PNG'
-    el.innerHTML = `<strong>Slot ${slot.index}</strong> · ${slot.defaultName ?? '(sin textura)'} · ${size}<br/><span style="color:var(--muted)">${slot.pngPath ?? 'Arrastrá o cargá un PNG'}${slot.lastReload ? ` · recargado ${slot.lastReload}` : ''}${slot.error ? ` · ${slot.error}` : ''}</span>`
+    const size = slot.width > 0 ? `${slot.width}×${slot.height}` : 'sin textura'
+    el.innerHTML = `<strong>Slot ${slot.index}</strong> · ${slot.defaultName ?? '(sin textura)'} · ${size}<br/><span style="color:var(--muted)">${slot.pngPath ?? 'Arrastrá o cargá una textura'}${slot.lastReload ? ` · recargado ${slot.lastReload}` : ''}${slot.error ? ` · ${slot.error}` : ''}</span>`
     el.addEventListener('click', () => {
       texPanel.selectSlot(slot.index)
       refreshSlotsUi()
     })
     slotList.appendChild(el)
 
-    if (slot.width > 0 && (slot.width !== slot.height || !isPowerOfTwo(slot.width) || !isPowerOfTwo(slot.height))) {
-      texWarn.textContent =
+    if (
+      slot.width > 0 &&
+      (slot.width !== slot.height || !isPowerOfTwo(slot.width) || !isPowerOfTwo(slot.height))
+    ) {
+      warns.push(
         `Aviso slot ${slot.index}: conviene potencia de 2 y cuadrada (exportación igual posible).`
+      )
     }
+    if (slot.sizeChangeWarn) warns.push(slot.sizeChangeWarn)
   }
-  checkMaskedAlpha()
+  checkMaskedAlpha(warns)
+  texWarn.textContent = warns.join(' ')
 }
 
-function checkMaskedAlpha(): void {
+function checkMaskedAlpha(warns: string[]): void {
   if (!currentMesh) return
   const hasMasked = currentMesh.polyFlagNames.some((names) =>
     names.some((n) => n === 'PF_Masked' || n === 'Masked')
@@ -271,23 +363,22 @@ function checkMaskedAlpha(): void {
   if (!hasMasked) return
   for (const slot of texPanel.getSlots()) {
     if (slot.image && slot.hasAlpha === false) {
-      texWarn.textContent =
-        (texWarn.textContent ? texWarn.textContent + ' ' : '') +
-        `El mesh tiene triángulos Masked y el PNG del slot ${slot.index} no tiene alfa.`
+      warns.push(
+        `El mesh tiene triángulos Masked y la textura del slot ${slot.index} no tiene alfa.`
+      )
     }
   }
 }
 
-async function loadPngForSlot(slot: number, filePath: string): Promise<void> {
+async function loadTextureForSlot(slot: number, filePath: string): Promise<void> {
   try {
     const buf = await api.readFile(filePath)
     const state = await texPanel.setPng(slot, filePath, buf)
     if (state.image) viewer.setSlotTexture(slot, state.image)
-    watchedSlot.index = slot
-    watchedSlot.path = filePath
-    await api.startWatcher(filePath)
+    slotWatchPaths.set(slot, filePath)
+    await api.startWatcher(slot, filePath)
     refreshSlotsUi()
-    log(`PNG slot ${slot}: ${filePath} (${state.width}×${state.height})`, 'ok')
+    log(`Textura slot ${slot}: ${filePath} (${state.width}×${state.height})`, 'ok')
   } catch (err) {
     texPanel.markReloadError(slot, err instanceof Error ? err.message : String(err))
     log(err instanceof Error ? err.message : String(err), 'err')
@@ -295,25 +386,33 @@ async function loadPngForSlot(slot: number, filePath: string): Promise<void> {
   }
 }
 
-texPanel.onDropPng = (slot, filePath) => {
-  void loadPngForSlot(slot, filePath)
+texPanel.onDropTexture = (slot, filePath, fileCount) => {
+  if (fileCount > 1) log(`Se usó el primer archivo de ${fileCount} soltados`, 'warn')
+  void loadTextureForSlot(slot, filePath)
+}
+texPanel.onDropUnsupported = (fileName) => {
+  texWarn.textContent = `Archivo no soportado: ${fileName}. Usá PNG, BMP, JPG o TGA.`
 }
 
 viewer.onFrame = () => updateFrameUi()
 
 api.onWatcherEvent((ev) => {
-  if (!watchedSlot.path || ev.path !== watchedSlot.path) return
+  const watched = slotWatchPaths.get(ev.slot)
+  if (!watched || watched !== ev.path) return
   if (ev.kind === 'unlink') {
-    log(`Watcher: archivo ausente un instante (${ev.path})`, 'warn')
+    log(`Watcher slot ${ev.slot}: archivo ausente un instante (${ev.path})`, 'warn')
     return
   }
   if (ev.kind === 'error') {
-    texPanel.markReloadError(watchedSlot.index, ev.message ?? 'error')
+    texPanel.markReloadError(ev.slot, ev.message ?? 'error')
     refreshSlotsUi()
     return
   }
-  void loadPngForSlot(watchedSlot.index, watchedSlot.path)
+  void loadTextureForSlot(ev.slot, watched)
 })
+
+window.addEventListener('dragover', (e) => e.preventDefault())
+window.addEventListener('drop', (e) => e.preventDefault())
 
 document.getElementById('btnGameDir')!.addEventListener('click', async () => {
   const dir = await api.chooseGameDir()
@@ -338,6 +437,19 @@ document.getElementById('btnScan')!.addEventListener('click', async () => {
   } finally {
     off()
     scanProgress.textContent = ''
+  }
+})
+
+meshSearchInput.addEventListener('input', () => renderPackages())
+meshSearchClear.addEventListener('click', () => {
+  meshSearchInput.value = ''
+  renderPackages()
+  meshSearchInput.focus()
+})
+meshSearchInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    meshSearchInput.value = ''
+    renderPackages()
   }
 })
 
@@ -376,9 +488,7 @@ document.getElementById('btnSpike')!.addEventListener('click', async () => {
 
       if (prefer) {
         await selectMesh(p, prefer.objectName, prefer.className)
-        const breath = currentMesh?.sequences.findIndex((s) =>
-          /breath/i.test(s.name)
-        )
+        const breath = currentMesh?.sequences.findIndex((s) => /breath/i.test(s.name))
         if (breath != null && breath >= 0) {
           ;(document.getElementById('seqSelect') as HTMLSelectElement).value = String(breath)
           viewer.setSequence(breath)
@@ -435,12 +545,16 @@ frameSlider.addEventListener('input', () => {
 })
 frameSlider.addEventListener('change', () => viewer.endScrub())
 
-document.getElementById('btnLoadPng')!.addEventListener('click', async () => {
-  const p = await api.choosePng()
-  if (p) await loadPngForSlot(texPanel.selectedSlot, p)
+document.getElementById('btnLoadTexture')!.addEventListener('click', async () => {
+  const p = await api.chooseTexture()
+  if (p) await loadTextureForSlot(texPanel.selectedSlot, p)
 })
 document.getElementById('chkUv')!.addEventListener('change', (e) => {
   texPanel.showUv = (e.target as HTMLInputElement).checked
+  texPanel.draw()
+})
+document.getElementById('chkUvOutline')!.addEventListener('change', (e) => {
+  texPanel.uvOutline = (e.target as HTMLInputElement).checked
   texPanel.draw()
 })
 document.getElementById('uvColor')!.addEventListener('input', (e) => {
@@ -467,7 +581,12 @@ document.getElementById('btnUvExport')!.addEventListener('click', async () => {
 
 window.addEventListener('keydown', (e) => {
   if (e.key === 'r' || e.key === 'R') {
-    if ((e.target as HTMLElement).tagName === 'INPUT' || (e.target as HTMLElement).tagName === 'TEXTAREA') return
+    if (
+      (e.target as HTMLElement).tagName === 'INPUT' ||
+      (e.target as HTMLElement).tagName === 'TEXTAREA'
+    ) {
+      return
+    }
     viewer.resetView()
   }
 })
@@ -476,7 +595,6 @@ window.addEventListener('resize', () => {
   texPanel.resize()
 })
 
-// —— Export modal ——
 const exportModal = document.getElementById('exportModal')!
 
 document.getElementById('btnExport')!.addEventListener('click', async () => {
@@ -507,9 +625,9 @@ function renderExportSlots(): void {
   box.innerHTML = ''
   for (const s of texPanel.getSlots()) {
     const row = document.createElement('div')
-    row.textContent = `Slot ${s.index}: ${s.pngPath ?? '— falta PNG —'} ${
+    row.textContent = `Slot ${s.index}: ${s.pngPath ?? '— falta textura —'} ${
       s.hasAlpha ? '(alfa → DXT=5)' : s.hasAlpha === false ? '(DXT=1)' : ''
-    }`
+    }${s.sourceExt && s.sourceExt !== 'png' ? ` · se convertirá a PNG` : ''}`
     if (!s.pngPath) row.className = 'err'
     box.appendChild(row)
   }
@@ -571,7 +689,22 @@ document.getElementById('exDo')!.addEventListener('click', async () => {
       )
     }
     const slots = texPanel.getSlots()
-    if (slots.some((s) => !s.pngPath)) throw new Error('Falta PNG en algún slot.')
+    if (slots.some((s) => !s.pngPath || !s.image)) throw new Error('Falta textura en algún slot.')
+
+    const exportSlots: Array<{ slotIndex: number; pngPath: string; hasAlpha: boolean }> = []
+    for (const s of slots) {
+      let pngPath = s.pngPath!
+      if (s.sourceExt !== 'png') {
+        const buf = await texPanel.imageToPngBuffer(s.image!)
+        pngPath = await api.writeTempPng(`slot${s.index}_${skinName}.png`, buf)
+      }
+      exportSlots.push({
+        slotIndex: s.index,
+        pngPath,
+        hasAlpha: !!s.hasAlpha
+      })
+    }
+
     const pngSourceDir = slots[0]?.pngPath
       ? slots[0].pngPath.replace(/[/\\][^/\\]+$/, '')
       : ''
@@ -580,17 +713,14 @@ document.getElementById('exDo')!.addEventListener('click', async () => {
         | 'player'
         | 'monster',
       skinName,
-      description: (document.getElementById('exDesc') as HTMLInputElement).value || prettyDesc(skinName),
+      description:
+        (document.getElementById('exDesc') as HTMLInputElement).value || prettyDesc(skinName),
       packageName,
       meshName,
       folderName: (document.getElementById('exFolder') as HTMLInputElement).value,
       outputDir: (document.getElementById('exOut') as HTMLInputElement).value,
       pngSourceDir,
-      slots: slots.map((s) => ({
-        slotIndex: s.index,
-        pngPath: s.pngPath!,
-        hasAlpha: !!s.hasAlpha
-      }))
+      slots: exportSlots
     })
     exportModal.classList.add('hidden')
     log(`Exportado: ${result.rootDir}`, 'ok')
@@ -605,6 +735,5 @@ void (async () => {
   viewer.resize()
   texPanel.resize()
   log('UnrealSkinEditor listo. Escaneá System o ejecutá Spike Fase 0.')
-  // Auto-scan on start for Phase 1 verification
   document.getElementById('btnScan')!.dispatchEvent(new Event('click'))
 })()

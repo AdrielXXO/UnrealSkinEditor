@@ -7,7 +7,7 @@ import { assertOutsideGameDir } from './assertOutsideGameDir'
 import { loadConfig, saveConfig } from './config'
 import { exportSkinPackage } from './exportSkin'
 import { readPackageBuffer, scanSystemPackages } from './scanPackages'
-import { stopPngWatcher, watchPngFile } from './watcher'
+import { stopWatcher, watchTextureFile } from './watcher'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -27,6 +27,10 @@ function createWindow(): void {
       nodeIntegration: false,
       sandbox: false
     }
+  })
+
+  mainWindow.webContents.on('will-navigate', (e) => {
+    e.preventDefault()
   })
 
   if (process.env.ELECTRON_RENDERER_URL) {
@@ -74,10 +78,13 @@ function registerIpc(): void {
     return dir
   })
 
-  ipcMain.handle('dialog:choosePng', async () => {
+  ipcMain.handle('dialog:chooseTexture', async () => {
     const res = await dialog.showOpenDialog(mainWindow!, {
-      title: 'Cargar PNG',
-      filters: [{ name: 'PNG', extensions: ['png'] }],
+      title: 'Cargar textura',
+      filters: [
+        { name: 'Imágenes', extensions: ['png', 'bmp', 'jpg', 'jpeg', 'tga'] },
+        { name: 'Todos los archivos', extensions: ['*'] }
+      ],
       properties: ['openFile']
     })
     if (res.canceled || !res.filePaths[0]) return null
@@ -105,6 +112,17 @@ function registerIpc(): void {
     fs.writeFileSync(filePath, Buffer.from(data))
   })
 
+  ipcMain.handle('fs:writeTempPng', async (_e, name: string, data: ArrayBuffer) => {
+    const dir = path.join(app.getPath('temp'), 'UnrealSkinEditor')
+    assertOutsideGameDir(dir, config.gameDir)
+    fs.mkdirSync(dir, { recursive: true })
+    const safe = path.basename(name).replace(/[^A-Za-z0-9._-]/g, '_')
+    const filePath = path.join(dir, safe || `slot_${Date.now()}.png`)
+    assertOutsideGameDir(filePath, config.gameDir)
+    fs.writeFileSync(filePath, Buffer.from(data))
+    return filePath
+  })
+
   ipcMain.handle('fs:readPackage', async (_e, packagePath: string) => {
     return readPackageBuffer(packagePath)
   })
@@ -115,12 +133,12 @@ function registerIpc(): void {
     })
   })
 
-  ipcMain.handle('watcher:start', (_e, filePath: string) => {
-    watchPngFile(filePath, mainWindow)
+  ipcMain.handle('watcher:start', (_e, slot: number, filePath: string) => {
+    watchTextureFile(slot, filePath, mainWindow)
   })
 
-  ipcMain.handle('watcher:stop', () => {
-    stopPngWatcher()
+  ipcMain.handle('watcher:stop', (_e, slot?: number) => {
+    stopWatcher(slot)
   })
 
   ipcMain.handle('export:skin', async (_e, req: ExportSkinRequest) => {
@@ -148,6 +166,6 @@ app.whenReady().then(() => {
 })
 
 app.on('window-all-closed', () => {
-  stopPngWatcher()
+  stopWatcher()
   if (process.platform !== 'darwin') app.quit()
 })

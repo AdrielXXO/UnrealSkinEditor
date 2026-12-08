@@ -125,6 +125,7 @@ export interface ExportSkinResult {
 }
 
 export interface WatcherEvent {
+  slot: number
   path: string
   kind: 'change' | 'add' | 'unlink' | 'error'
   message?: string

@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type {
   AppConfig,
   ExportSkinRequest,
@@ -12,22 +12,24 @@ export interface SkinEditorApi {
   setConfig: (partial: Partial<AppConfig>) => Promise<AppConfig>
   chooseGameDir: () => Promise<string | null>
   chooseExportDir: () => Promise<string | null>
-  choosePng: () => Promise<string | null>
+  chooseTexture: () => Promise<string | null>
   saveUvTemplatePath: (defaultName: string) => Promise<string | null>
   readFile: (filePath: string) => Promise<ArrayBuffer>
   writeFile: (filePath: string, data: ArrayBuffer) => Promise<void>
+  writeTempPng: (name: string, data: ArrayBuffer) => Promise<string>
   readPackage: (packagePath: string) => Promise<ArrayBuffer>
   scanSystemPackages: () => Promise<PackageScanResult[]>
   onScanProgress: (
     cb: (p: { done: number; total: number; current: string }) => void
   ) => () => void
-  startWatcher: (filePath: string) => Promise<void>
-  stopWatcher: () => Promise<void>
+  startWatcher: (slot: number, filePath: string) => Promise<void>
+  stopWatcher: (slot?: number) => Promise<void>
   onWatcherEvent: (cb: (e: WatcherEvent) => void) => () => void
   exportSkin: (req: ExportSkinRequest) => Promise<ExportSkinResult>
   openPath: (p: string) => Promise<string>
   getDesktop: () => Promise<string>
   getUserData: () => Promise<string>
+  getPathForFile: (file: File) => string
 }
 
 const api: SkinEditorApi = {
@@ -35,11 +37,12 @@ const api: SkinEditorApi = {
   setConfig: (partial) => ipcRenderer.invoke('config:set', partial),
   chooseGameDir: () => ipcRenderer.invoke('dialog:chooseGameDir'),
   chooseExportDir: () => ipcRenderer.invoke('dialog:chooseExportDir'),
-  choosePng: () => ipcRenderer.invoke('dialog:choosePng'),
+  chooseTexture: () => ipcRenderer.invoke('dialog:chooseTexture'),
   saveUvTemplatePath: (defaultName) =>
     ipcRenderer.invoke('dialog:saveUvTemplate', defaultName),
   readFile: (filePath) => ipcRenderer.invoke('fs:readFile', filePath),
   writeFile: (filePath, data) => ipcRenderer.invoke('fs:writeFile', filePath, data),
+  writeTempPng: (name, data) => ipcRenderer.invoke('fs:writeTempPng', name, data),
   readPackage: (packagePath) => ipcRenderer.invoke('fs:readPackage', packagePath),
   scanSystemPackages: () => ipcRenderer.invoke('packages:scanSystem'),
   onScanProgress: (cb) => {
@@ -50,8 +53,8 @@ const api: SkinEditorApi = {
     ipcRenderer.on('packages:scanProgress', handler)
     return () => ipcRenderer.removeListener('packages:scanProgress', handler)
   },
-  startWatcher: (filePath) => ipcRenderer.invoke('watcher:start', filePath),
-  stopWatcher: () => ipcRenderer.invoke('watcher:stop'),
+  startWatcher: (slot, filePath) => ipcRenderer.invoke('watcher:start', slot, filePath),
+  stopWatcher: (slot) => ipcRenderer.invoke('watcher:stop', slot),
   onWatcherEvent: (cb) => {
     const handler = (_e: Electron.IpcRendererEvent, ev: WatcherEvent): void => cb(ev)
     ipcRenderer.on('watcher:event', handler)
@@ -60,7 +63,14 @@ const api: SkinEditorApi = {
   exportSkin: (req) => ipcRenderer.invoke('export:skin', req),
   openPath: (p) => ipcRenderer.invoke('shell:openPath', p),
   getDesktop: () => ipcRenderer.invoke('app:getDesktop'),
-  getUserData: () => ipcRenderer.invoke('app:getUserData')
+  getUserData: () => ipcRenderer.invoke('app:getUserData'),
+  getPathForFile: (file) => {
+    try {
+      return webUtils.getPathForFile(file) || ''
+    } catch {
+      return ''
+    }
+  }
 }
 
 contextBridge.exposeInMainWorld('skinEditor', api)

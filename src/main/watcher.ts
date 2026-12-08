@@ -3,22 +3,28 @@ import { BrowserWindow } from 'electron'
 import chokidar, { type FSWatcher } from 'chokidar'
 import type { WatcherEvent } from '@shared/types'
 
-let watcher: FSWatcher | null = null
-let watchedPath: string | null = null
+const watchers = new Map<number, { watcher: FSWatcher; path: string }>()
 
-export function stopPngWatcher(): void {
-  if (watcher) {
-    void watcher.close()
-    watcher = null
+export function stopWatcher(slot?: number): void {
+  if (slot == null) {
+    for (const s of [...watchers.keys()]) stopWatcher(s)
+    return
   }
-  watchedPath = null
+  const entry = watchers.get(slot)
+  if (!entry) return
+  void entry.watcher.close()
+  watchers.delete(slot)
 }
 
-export function watchPngFile(filePath: string, win: BrowserWindow | null): void {
-  stopPngWatcher()
-  watchedPath = path.resolve(filePath)
+export function watchTextureFile(
+  slot: number,
+  filePath: string,
+  win: BrowserWindow | null
+): void {
+  stopWatcher(slot)
+  const resolved = path.resolve(filePath)
 
-  watcher = chokidar.watch(watchedPath, {
+  const watcher = chokidar.watch(resolved, {
     ignoreInitial: true,
     awaitWriteFinish: {
       stabilityThreshold: 200,
@@ -28,7 +34,8 @@ export function watchPngFile(filePath: string, win: BrowserWindow | null): void 
 
   const emit = (kind: WatcherEvent['kind'], message?: string): void => {
     const payload: WatcherEvent = {
-      path: watchedPath!,
+      slot,
+      path: resolved,
       kind,
       message,
       timestamp: Date.now()
@@ -42,4 +49,6 @@ export function watchPngFile(filePath: string, win: BrowserWindow | null): void 
   watcher.on('error', (err) =>
     emit('error', err instanceof Error ? err.message : String(err))
   )
+
+  watchers.set(slot, { watcher, path: resolved })
 }
