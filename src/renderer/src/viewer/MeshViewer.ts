@@ -1,8 +1,14 @@
 import * as THREE from 'three'
 import { TrackballControls } from 'three/examples/jsm/controls/TrackballControls.js'
-import type { MeshData, MeshTriangleData } from '@shared/types'
+import type { LightingMode, MeshData, MeshTriangleData } from '@shared/types'
 
 export type MaterialModeKey = string
+
+type TexturedMaterial = THREE.Material & {
+  map: THREE.Texture | null
+  wireframe: boolean
+  needsUpdate: boolean
+}
 
 function unrealToThree(x: number, y: number, z: number): THREE.Vector3 {
   // UE1 left-handed: X forward, Y right, Z up → three.x=X, three.y=Z, three.z=Y
@@ -52,11 +58,13 @@ export class MeshViewer {
     mesh: THREE.Mesh
     geometry: THREE.BufferGeometry
     vertexIndices: number[]
-    material: THREE.MeshStandardMaterial
+    material: TexturedMaterial
     textureIndex: number
+    flagNames: string[]
   }> = []
   private textures = new Map<number, THREE.Texture>()
   private placeholderTex: THREE.Texture
+  private lightingMode: LightingMode = 'matte'
 
   playing = true
   loop = true
@@ -118,6 +126,45 @@ export class MeshViewer {
       g.material.wireframe = v
       g.material.needsUpdate = true
     }
+  }
+
+  getLightingMode(): LightingMode {
+    return this.lightingMode
+  }
+
+  setLightingMode(mode: LightingMode): void {
+    this.lightingMode = mode
+    for (const g of this.groups) {
+      const next = this.createMaterial(flagSet(g.flagNames), g.textureIndex) as TexturedMaterial
+      next.map = g.material.map
+      g.material.dispose()
+      g.material = next
+      g.mesh.material = next
+    }
+  }
+
+  private createMaterial(flags: Set<string>, textureIndex: number): THREE.Material {
+    const map = this.textures.get(textureIndex) ?? this.placeholderTex
+    const common = {
+      color: 0xcccccc,
+      map,
+      wireframe: this.wireframe,
+      side: flags.has('TwoSided') ? THREE.DoubleSide : THREE.FrontSide,
+      transparent:
+        flags.has('Translucent') || flags.has('Modulated') || flags.has('AlphaBlend'),
+      alphaTest: flags.has('Masked') ? 0.5 : 0
+    }
+    if (this.lightingMode === 'unlit') {
+      return new THREE.MeshBasicMaterial(common)
+    }
+    if (this.lightingMode === 'shiny') {
+      return new THREE.MeshStandardMaterial({
+        ...common,
+        metalness: 0.05,
+        roughness: 0.75
+      })
+    }
+    return new THREE.MeshLambertMaterial(common)
   }
 
   setSoftFilter(v: boolean): void {
@@ -210,17 +257,10 @@ export class MeshViewer {
       geometry.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.uvs), 2))
       geometry.computeVertexNormals()
 
-      const f = flagSet(g.flagNames)
-      const material = new THREE.MeshStandardMaterial({
-        color: 0xcccccc,
-        map: this.textures.get(g.textureIndex) ?? this.placeholderTex,
-        wireframe: this.wireframe,
-        side: f.has('TwoSided') ? THREE.DoubleSide : THREE.FrontSide,
-        transparent: f.has('Translucent') || f.has('Modulated') || f.has('AlphaBlend'),
-        alphaTest: f.has('Masked') ? 0.5 : 0,
-        metalness: 0.05,
-        roughness: 0.75
-      })
+      const material = this.createMaterial(
+        flagSet(g.flagNames),
+        g.textureIndex
+      ) as TexturedMaterial
 
       const mesh = new THREE.Mesh(geometry, material)
       this.meshRoot.add(mesh)
@@ -229,7 +269,8 @@ export class MeshViewer {
         geometry,
         vertexIndices: g.vertexIndices,
         material,
-        textureIndex: g.textureIndex
+        textureIndex: g.textureIndex,
+        flagNames: g.flagNames
       })
     }
 

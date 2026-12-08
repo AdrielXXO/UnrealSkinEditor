@@ -23,10 +23,15 @@ export const PLAYER_MESHES: PlayerMeshInfo[] = [
   { mesh: 'sktrooper', folder: 'SkaarjPlayer', package: 'SkTrooperCustom' }
 ]
 
+export type LightingMode = 'matte' | 'shiny' | 'unlit'
+
 export interface AppConfig {
   gameDir: string
   lastExportDir: string | null
+  lightingMode: LightingMode
 }
+
+export const LIGHTING_MODES: LightingMode[] = ['matte', 'shiny', 'unlit']
 
 export interface PackageMeshSummary {
   objectName: string

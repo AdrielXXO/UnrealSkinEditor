@@ -1,5 +1,5 @@
 import './style.css'
-import type { MeshData, PackageScanResult } from '@shared/types'
+import type { LightingMode, MeshData, PackageScanResult } from '@shared/types'
 import { packageStartsWithMesh, prettyDesc, resolvePlayerMeshInfo, sanitizeSkinName } from '@shared/names'
 import { loadMeshFromPackageBuffer, summarizePackageMeshes } from './reader/convertMesh'
 import { MeshViewer } from './viewer/MeshViewer'
@@ -35,6 +35,13 @@ app.innerHTML = `
       <label><input id="chkWire" type="checkbox" /> Wireframe</label>
       <label><input id="chkGrid" type="checkbox" checked /> Grilla</label>
       <label>Fondo <input id="bgColor" type="color" value="#1a1d24" /></label>
+      <label>Iluminación
+        <select id="lightMode">
+          <option value="matte">Sin brillo (mate)</option>
+          <option value="shiny">Con brillo</option>
+          <option value="unlit">Sin luz (textura pura)</option>
+        </select>
+      </label>
       <label>Filtro
         <select id="texFilter">
           <option value="soft">Suave</option>
@@ -178,6 +185,9 @@ function highlightMatch(name: string, query: string): string {
 async function refreshConfig(): Promise<void> {
   const cfg = await api.getConfig()
   gamePathEl.textContent = cfg.gameDir
+  const lightSel = document.getElementById('lightMode') as HTMLSelectElement
+  lightSel.value = cfg.lightingMode
+  viewer.setLightingMode(cfg.lightingMode)
 }
 
 function totalMeshCount(): number {
@@ -514,6 +524,11 @@ document.getElementById('chkGrid')!.addEventListener('change', (e) => {
 })
 document.getElementById('bgColor')!.addEventListener('input', (e) => {
   viewer.setBackground((e.target as HTMLInputElement).value)
+})
+document.getElementById('lightMode')!.addEventListener('change', async (e) => {
+  const mode = (e.target as HTMLSelectElement).value as LightingMode
+  viewer.setLightingMode(mode)
+  await api.setConfig({ lightingMode: mode })
 })
 document.getElementById('texFilter')!.addEventListener('change', (e) => {
   viewer.setSoftFilter((e.target as HTMLSelectElement).value === 'soft')
