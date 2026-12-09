@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -29,8 +29,28 @@ function createWindow(): void {
     }
   })
 
+  mainWindow.setMenu(null)
+  mainWindow.setMenuBarVisibility(false)
+
   mainWindow.webContents.on('will-navigate', (e) => {
     e.preventDefault()
+  })
+
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return
+    const key = input.key.toLowerCase()
+    const devtools = key === 'f12' || (input.control && input.shift && key === 'i')
+    if (devtools) {
+      event.preventDefault()
+      mainWindow?.webContents.toggleDevTools()
+      return
+    }
+    const reload =
+      !app.isPackaged && (key === 'f5' || (input.control && !input.shift && key === 'r'))
+    if (reload) {
+      event.preventDefault()
+      mainWindow?.webContents.reload()
+    }
   })
 
   if (process.env.ELECTRON_RENDERER_URL) {
@@ -261,6 +281,7 @@ function registerIpc(): void {
 }
 
 app.whenReady().then(() => {
+  Menu.setApplicationMenu(null)
   registerIpc()
   createWindow()
   app.on('activate', () => {

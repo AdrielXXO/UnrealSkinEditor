@@ -25,7 +25,9 @@ export const PLAYER_MESHES: PlayerMeshInfo[] = [
 
 export type LightingMode = 'matte' | 'shiny' | 'unlit'
 
-export type UiTheme = 'unreal' | 'classic'
+export type UiTheme = 'unreal' | 'classic' | 'gold' | 'ice'
+
+export type Language = 'en' | 'es'
 
 export type MarkerMode = '2d' | '3d' | 'both'
 
@@ -34,6 +36,8 @@ export interface LayoutConfig {
   rightWidth: number
   logHeight: number
   logOpen: boolean
+  leftVisible: boolean
+  rightVisible: boolean
   sections: Record<string, boolean>
 }
 
@@ -77,6 +81,7 @@ export interface AppConfig {
   lastExportDir: string | null
   lightingMode: LightingMode
   uiTheme: UiTheme
+  language: Language
   markerColor: string
   meshDefaultColor: string
   markerMode: MarkerMode
@@ -91,6 +96,8 @@ export const DEFAULT_LAYOUT: LayoutConfig = {
   rightWidth: 340,
   logHeight: 120,
   logOpen: false,
+  leftVisible: true,
+  rightVisible: true,
   sections: {
     mesh: true,
     tex: true,
@@ -102,7 +109,8 @@ export const DEFAULT_LAYOUT: LayoutConfig = {
 }
 
 export const LIGHTING_MODES: LightingMode[] = ['matte', 'shiny', 'unlit']
-export const UI_THEMES: UiTheme[] = ['unreal', 'classic']
+export const UI_THEMES: UiTheme[] = ['unreal', 'classic', 'gold', 'ice']
+export const LANGUAGES: Language[] = ['en', 'es']
 export const MARKER_MODES: MarkerMode[] = ['2d', '3d', 'both']
 export const VIEW_MODES: ViewMode[] = ['single', 'triple']
 

@@ -50,7 +50,22 @@ export function getLayout(): LayoutConfig {
     rightWidth: state.rightWidth,
     logHeight: state.logHeight,
     logOpen: state.logOpen,
+    leftVisible: state.leftVisible,
+    rightVisible: state.rightVisible,
     sections: { ...state.sections }
+  }
+}
+
+export function updatePanelMenuState(): void {
+  const explorer = document.querySelector('[data-action="toggle-explorer"]')
+  if (explorer) {
+    explorer.classList.toggle('checked', state.leftVisible)
+    explorer.setAttribute('aria-checked', state.leftVisible ? 'true' : 'false')
+  }
+  const inspector = document.querySelector('[data-action="toggle-inspector"]')
+  if (inspector) {
+    inspector.classList.toggle('checked', state.rightVisible)
+    inspector.setAttribute('aria-checked', state.rightVisible ? 'true' : 'false')
   }
 }
 
@@ -59,8 +74,12 @@ export function applyCssVars(): void {
   s.setProperty('--left-w', `${state.leftWidth}px`)
   s.setProperty('--right-w', `${state.rightWidth}px`)
   s.setProperty('--log-h', `${state.logHeight}px`)
-  layoutEl()?.classList.toggle('log-open', state.logOpen)
+  const el = layoutEl()
+  el?.classList.toggle('log-open', state.logOpen)
+  el?.classList.toggle('hide-left', !state.leftVisible)
+  el?.classList.toggle('hide-right', !state.rightVisible)
   updateLogToggleLabels()
+  updatePanelMenuState()
 }
 
 function updateLogToggleLabels(): void {
@@ -83,6 +102,23 @@ export function setLogOpen(open: boolean, persist = true): void {
 
 export function toggleLog(): void {
   setLogOpen(!state.logOpen)
+}
+
+export function setPanelVisible(
+  panel: 'left' | 'right',
+  visible: boolean,
+  persist = true
+): void {
+  if (panel === 'left') state.leftVisible = visible
+  else state.rightVisible = visible
+  applyCssVars()
+  scheduleResize()
+  if (persist) flushPersist()
+}
+
+export function togglePanel(panel: 'left' | 'right'): void {
+  if (panel === 'left') setPanelVisible('left', !state.leftVisible)
+  else setPanelVisible('right', !state.rightVisible)
 }
 
 export function applySections(): void {
@@ -118,6 +154,8 @@ export function applyLayout(cfg: LayoutConfig): void {
     rightWidth: cfg.rightWidth,
     logHeight: cfg.logHeight,
     logOpen: cfg.logOpen,
+    leftVisible: cfg.leftVisible !== false,
+    rightVisible: cfg.rightVisible !== false,
     sections: { ...DEFAULT_LAYOUT.sections, ...cfg.sections }
   }
   applyCssVars()
@@ -134,8 +172,6 @@ function activateOnEnterSpace(el: HTMLElement, fn: () => void): void {
 }
 
 export function initMenus(): void {
-  const bar = document.querySelector('.menubar')
-  if (!bar) return
   let openMenu: HTMLElement | null = null
 
   const close = (): void => {
@@ -150,31 +186,42 @@ export function initMenus(): void {
     openMenu = menu
   }
 
-  for (const menu of bar.querySelectorAll<HTMLElement>('.menu')) {
-    const btn = menu.querySelector('.menu-btn') as HTMLButtonElement
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation()
-      if (openMenu === menu) close()
-      else open(menu)
-    })
-    menu.addEventListener('mouseenter', () => {
-      if (openMenu) open(menu)
+  const hosts = [
+    document.querySelector('.menubar'),
+    document.querySelector('.toolbar')
+  ].filter((el): el is HTMLElement => !!el)
+
+  for (const host of hosts) {
+    for (const menu of host.querySelectorAll<HTMLElement>('.menu')) {
+      const btn = menu.querySelector('.menu-btn') as HTMLButtonElement | null
+      if (!btn) continue
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        if (openMenu === menu) close()
+        else open(menu)
+      })
+      menu.addEventListener('mouseenter', () => {
+        if (openMenu) open(menu)
+      })
+    }
+
+    host.addEventListener('click', (e) => {
+      const item = (e.target as HTMLElement).closest('.menu-item') as HTMLButtonElement | null
+      if (!item || item.disabled) return
+      const proxy = item.dataset.proxy
+      const action = item.dataset.action
+      close()
+      if (proxy) document.getElementById(proxy)?.click()
+      if (action === 'toggle-log') toggleLog()
+      if (action === 'reset-layout') resetLayout()
+      if (action === 'toggle-explorer') togglePanel('left')
+      if (action === 'toggle-inspector') togglePanel('right')
     })
   }
 
-  bar.addEventListener('click', (e) => {
-    const item = (e.target as HTMLElement).closest('.menu-item') as HTMLElement | null
-    if (!item) return
-    const proxy = item.dataset.proxy
-    const action = item.dataset.action
-    close()
-    if (proxy) document.getElementById(proxy)?.click()
-    if (action === 'toggle-log') toggleLog()
-    if (action === 'reset-layout') resetLayout()
-  })
-
   document.addEventListener('click', (e) => {
-    if (!(e.target as HTMLElement).closest('.menubar')) close()
+    const t = e.target as HTMLElement
+    if (!t.closest('.menubar') && !t.closest('.toolbar .menu')) close()
   })
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') close()
@@ -198,10 +245,7 @@ export function initSections(): void {
 
 type SplitKind = 'left' | 'right' | 'log'
 
-function bindSplitter(
-  el: HTMLElement,
-  kind: SplitKind
-): void {
+function bindSplitter(el: HTMLElement, kind: SplitKind): void {
   el.tabIndex = 0
   el.setAttribute('role', 'separator')
   const defaults = {

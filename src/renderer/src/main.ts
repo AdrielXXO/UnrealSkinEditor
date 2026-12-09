@@ -12,7 +12,7 @@ import type {
   ViewMode
 } from '@shared/types'
 import { packageStartsWithMesh, prettyDesc, resolvePlayerMeshInfo, sanitizeSkinName } from '@shared/names'
-import { loadMeshFromPackageBuffer, summarizePackageMeshes, UnrealPackageReader } from './reader/convertMesh'
+import { loadMeshFromPackageBuffer, UnrealPackageReader } from './reader/convertMesh'
 import { resolveSlotTextures } from './reader/resolveTextures'
 import { MeshViewer } from './viewer/MeshViewer'
 import { TexturePanel, isPowerOfTwo } from './texture-panel/TexturePanel'
@@ -23,6 +23,7 @@ import { applyLayout, initLayout } from './layout'
 import { bindFileDropZone } from './fileDrop'
 import { runExportChecks, type ExportCheck } from './export/checks'
 import { GIFEncoder, quantize, applyPalette } from 'gifenc'
+import { initLanguageMenu } from './language'
 
 const api = window.skinEditor
 const app = document.getElementById('app')!
@@ -34,35 +35,21 @@ app.innerHTML =
   <header class="menubar">
     <div class="brand"><span class="brand-mark"></span>UnrealSkinEditor</div>
     <div class="menu">
-      <button type="button" class="menu-btn" aria-haspopup="true">Archivo</button>
-      <div class="menu-panel" role="menu" id="fileMenuPanel">
-        <button type="button" class="menu-item" role="menuitem" id="menuOpenProject" title="Abrir proyecto (.usproj)">Abrir proyecto… (Ctrl+O)</button>
-        <button type="button" class="menu-item" role="menuitem" id="menuSaveProject" title="Guarda mesh, texturas y vista. No incluye capas de pintura ni originales ocultas.">Guardar proyecto (Ctrl+S)</button>
-        <button type="button" class="menu-item" role="menuitem" id="menuSaveProjectAs" title="Guarda mesh, texturas y vista. No incluye capas de pintura ni originales ocultas.">Guardar como… (Ctrl+Shift+S)</button>
-        <div class="menu-sep"></div>
-        <div class="menu-label">Recientes</div>
-        <div id="recentProjectsMenu"></div>
-        <button type="button" class="menu-item" role="menuitem" id="menuClearRecent">Limpiar recientes</button>
-        <div class="menu-sep"></div>
-        <button type="button" class="menu-item" role="menuitem" id="menuScreenshot">Captura PNG…</button>
-        <button type="button" class="menu-item" role="menuitem" id="menuTurntable">GIF girando…</button>
-        <div class="menu-sep"></div>
-        <button type="button" class="menu-item" role="menuitem" data-proxy="btnGameDir">Carpeta del juego…</button>
-        <button type="button" class="menu-item" role="menuitem" data-proxy="btnScan">Escanear System</button>
-        <button type="button" class="menu-item" role="menuitem" data-proxy="btnExport">Exportar skin…</button>
-      </div>
-    </div>
-    <div class="menu">
       <button type="button" class="menu-btn" aria-haspopup="true">Ver</button>
       <div class="menu-panel" role="menu">
+        <button type="button" class="menu-item" role="menuitemcheckbox" data-action="toggle-explorer" aria-checked="true">Explorador</button>
+        <button type="button" class="menu-item" role="menuitemcheckbox" data-action="toggle-inspector" aria-checked="true">Inspector</button>
+        <div class="menu-sep"></div>
         <button type="button" class="menu-item" role="menuitem" data-action="toggle-log">Mostrar registro</button>
         <button type="button" class="menu-item" role="menuitem" data-action="reset-layout">Restablecer layout</button>
       </div>
     </div>
     <div class="menu">
-      <button type="button" class="menu-btn" aria-haspopup="true">Herramientas</button>
-      <div class="menu-panel" role="menu">
-        <button type="button" class="menu-item" role="menuitem" id="btnSpike">Spike Fase 0</button>
+      <button type="button" class="menu-btn" aria-haspopup="true">Configuración</button>
+      <div class="menu-panel" role="menu" id="settingsMenuPanel">
+        <div class="menu-label">Idioma</div>
+        <button type="button" class="menu-item" role="menuitemradio" data-lang="en" aria-checked="false">English</button>
+        <button type="button" class="menu-item" role="menuitemradio" data-lang="es" aria-checked="false">Español</button>
       </div>
     </div>
     <span class="path" id="gamePath"></span>
@@ -72,12 +59,27 @@ app.innerHTML =
     <button id="btnGameDir" type="button" title="Carpeta del juego…">${icon('folder')}</button>
     <button id="btnScan" type="button" class="primary" title="Escanear System">${icon('scan')} Escanear</button>
     <span class="sep"></span>
-    <div class="crumb" id="crumb">—</div>
+    <div class="menu tb-menu">
+      <button type="button" class="menu-btn" id="btnProjectMenu" aria-haspopup="true">${icon('folder')} Proyecto ▾</button>
+      <div class="menu-panel" role="menu">
+        <button type="button" class="menu-item" role="menuitem" id="menuOpenProject" title="Abrir proyecto (Ctrl+O)">Abrir proyecto… (Ctrl+O)</button>
+        <button type="button" class="menu-item" role="menuitem" id="menuSaveProject" title="Guardar proyecto (Ctrl+S). No incluye capas de pintura ni originales ocultas.">Guardar proyecto (Ctrl+S)</button>
+        <button type="button" class="menu-item" role="menuitem" id="menuSaveProjectAs" title="Guardar como… (Ctrl+Shift+S). No incluye capas de pintura ni originales ocultas.">Guardar como… (Ctrl+Shift+S)</button>
+        <div class="menu-sep"></div>
+        <div class="menu-label">Recientes</div>
+        <div id="recentProjectsMenu"></div>
+        <button type="button" class="menu-item" role="menuitem" id="menuClearRecent">Limpiar recientes</button>
+      </div>
+    </div>
+    <span class="sep"></span>
+    <div class="crumb" id="crumb">-</div>
     <div class="toolbar-right">
       <label>Tema
         <select id="themeSelect">
           <option value="unreal">Unreal</option>
           <option value="classic">Clásico</option>
+          <option value="gold">Gold</option>
+          <option value="ice">Ice</option>
         </select>
       </label>
       <button id="btnExport" type="button" class="primary" disabled title="Exportar skin…">${icon('export')} Exportar</button>
@@ -202,8 +204,8 @@ app.innerHTML =
         <div class="fr">
           <span>Color sin textura</span>
           <div class="fr-inline">
-            <input id="meshDefaultColor" type="color" value="#a0a0a0" />
-            <span class="hex-val" id="meshDefaultColorHex">#a0a0a0</span>
+            <input id="meshDefaultColor" type="color" value="#a0ff99" />
+            <span class="hex-val" id="meshDefaultColorHex">#a0ff99</span>
           </div>
         </div>
         <div id="texWarn" class="warn"></div>
@@ -599,14 +601,11 @@ function log(msg: string, cls?: string): void {
 
 let userPickedBackground = false
 
-function themeDefaults(theme: UiTheme): {
+function themeDefaults(_theme: UiTheme): {
   bg: string
   gridCenter: number
   gridLine: number
 } {
-  if (theme === 'classic') {
-    return { bg: '#000000', gridCenter: 0x444444, gridLine: 0x2a2a2a }
-  }
   return { bg: '#000000', gridCenter: 0x3a3f45, gridLine: 0x23262a }
 }
 
@@ -1272,6 +1271,7 @@ async function refreshConfig(): Promise<void> {
   const themeSel = document.getElementById('themeSelect') as HTMLSelectElement
   themeSel.value = cfg.uiTheme
   applyTheme(cfg.uiTheme)
+  initLanguageMenu(cfg.language)
   const markerInput = document.getElementById('markerColor') as HTMLInputElement
   markerInput.value = cfg.markerColor
   document.getElementById('markerColorHex')!.textContent = cfg.markerColor
@@ -1893,55 +1893,6 @@ meshSearchInput.addEventListener('keydown', (e) => {
   }
 })
 
-document.getElementById('btnSpike')!.addEventListener('click', async () => {
-  const cfg = await api.getConfig()
-  for (const file of ['UnrealShare.u', 'UnrealI.u']) {
-    const p = `${cfg.gameDir}\\System\\${file}`
-    try {
-      log(`Spike: abriendo ${p} (solo lectura)…`)
-      const buf = await api.readPackage(p)
-      packageBuffers.set(p, buf)
-      const detailNames =
-        file === 'UnrealShare.u'
-          ? ['Female1', 'Male3', 'Female2']
-          : ['sktrooper', 'Male1', 'Male2', 'Female2']
-      const summary = await summarizePackageMeshes(buf, detailNames)
-      log(
-        `${file}: versión ${summary.version}, names ${summary.names}, exports ${summary.exports}, imports ${summary.imports}, meshes ${summary.meshes.length}`
-      )
-      for (const m of summary.meshes) {
-        if (m.frameVerts == null) {
-          log(`  - ${m.objectName} ${m.className}`)
-        } else {
-          log(
-            `  - ${m.objectName} ${m.className} fv=${m.frameVerts} af=${m.animFrames} tris=${m.triangleCount} seqs=${m.sequenceCount}${m.geometryNote ? ` [${m.geometryNote}]` : ''}`
-          )
-        }
-      }
-
-      const prefer =
-        file === 'UnrealShare.u'
-          ? summary.meshes.find((m) => m.objectName === 'Female1') ??
-            summary.meshes.find((m) => m.objectName === 'Male3')
-          : summary.meshes.find((m) => m.objectName === 'sktrooper') ??
-            summary.meshes.find((m) => m.objectName === 'Male1')
-
-      if (prefer) {
-        await selectMesh(p, prefer.objectName, prefer.className)
-        const breath = currentMesh?.sequences.findIndex((s) => /breath/i.test(s.name))
-        if (breath != null && breath >= 0) {
-          ;(document.getElementById('seqSelect') as HTMLSelectElement).value = String(breath)
-          viewer.setSequence(breath)
-        }
-      }
-    } catch (err) {
-      log(`FALLO spike ${file}: ${err instanceof Error ? err.stack ?? err.message : String(err)}`, 'err')
-      return
-    }
-  }
-  log('Spike Fase 0 completado', 'ok')
-})
-
 document.getElementById('btnReset')!.addEventListener('click', () => viewer.resetView())
 document.getElementById('btnAutoRot')!.addEventListener('click', () => {
   viewer.autoRotate = !viewer.autoRotate
@@ -2335,8 +2286,6 @@ function openGifModal(): void {
   gifModal.classList.remove('hidden')
 }
 
-document.getElementById('menuScreenshot')!.addEventListener('click', () => openCaptureModal())
-document.getElementById('menuTurntable')!.addEventListener('click', () => openGifModal())
 btnScreenshot.addEventListener('click', () => openCaptureModal())
 btnTurntable.addEventListener('click', () => openGifModal())
 
@@ -2648,6 +2597,6 @@ void (async () => {
   setPlayState(viewer.playing)
   syncExportButtons()
   updateStatusBar()
-  log('UnrealSkinEditor listo. Escaneá System o ejecutá Spike Fase 0.')
+  log('UnrealSkinEditor listo. Escaneá System para empezar.')
   document.getElementById('btnScan')!.dispatchEvent(new Event('click'))
 })()

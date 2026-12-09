@@ -5,11 +5,13 @@ import { assertOutsideGameDir } from './assertOutsideGameDir'
 import {
   DEFAULT_GAME_DIR,
   DEFAULT_LAYOUT,
+  LANGUAGES,
   LIGHTING_MODES,
   MARKER_MODES,
   UI_THEMES,
   VIEW_MODES,
   type AppConfig,
+  type Language,
   type LayoutConfig,
   type LightingMode,
   type MarkerMode,
@@ -19,6 +21,7 @@ import {
 
 const CONFIG_FILE = 'config.json'
 const SECTION_KEYS = ['mesh', 'tex', 'uv', 'paint', 'marker', 'export'] as const
+const DEFAULT_MESH_COLOR = '#a0ff99'
 
 function configPath(): string {
   return path.join(app.getPath('userData'), CONFIG_FILE)
@@ -36,6 +39,12 @@ function parseUiTheme(v: unknown): UiTheme {
     : 'unreal'
 }
 
+function parseLanguage(v: unknown): Language {
+  return typeof v === 'string' && (LANGUAGES as string[]).includes(v)
+    ? (v as Language)
+    : 'en'
+}
+
 function parseMarkerMode(v: unknown): MarkerMode {
   return typeof v === 'string' && (MARKER_MODES as string[]).includes(v)
     ? (v as MarkerMode)
@@ -50,6 +59,11 @@ function parseViewMode(v: unknown): ViewMode {
 
 function parseHexColor(v: unknown, fallback: string): string {
   return typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : fallback
+}
+
+function parseMeshDefaultColor(v: unknown, fallback: string): string {
+  if (typeof v === 'string' && v.toLowerCase() === '#a0a0a0') return fallback
+  return parseHexColor(v, fallback)
 }
 
 function parseMarkerRadius(v: unknown): number {
@@ -77,6 +91,10 @@ function parseLayout(v: unknown): LayoutConfig {
     rightWidth: clampNum(src.rightWidth, 280, 640, DEFAULT_LAYOUT.rightWidth),
     logHeight: clampNum(src.logHeight, 80, 400, DEFAULT_LAYOUT.logHeight),
     logOpen: typeof src.logOpen === 'boolean' ? src.logOpen : DEFAULT_LAYOUT.logOpen,
+    leftVisible:
+      typeof src.leftVisible === 'boolean' ? src.leftVisible : DEFAULT_LAYOUT.leftVisible,
+    rightVisible:
+      typeof src.rightVisible === 'boolean' ? src.rightVisible : DEFAULT_LAYOUT.rightVisible,
     sections
   }
 }
@@ -87,8 +105,9 @@ export function loadConfig(): AppConfig {
     lastExportDir: null,
     lightingMode: 'matte',
     uiTheme: 'unreal',
+    language: 'en',
     markerColor: '#ff2a2a',
-    meshDefaultColor: '#a0a0a0',
+    meshDefaultColor: DEFAULT_MESH_COLOR,
     markerMode: '2d',
     markerRadius: 3,
     viewMode: 'single',
@@ -106,8 +125,9 @@ export function loadConfig(): AppConfig {
           : null,
       lightingMode: parseLightingMode(parsed.lightingMode),
       uiTheme: parseUiTheme(parsed.uiTheme),
+      language: parseLanguage(parsed.language),
       markerColor: parseHexColor(parsed.markerColor, defaults.markerColor),
-      meshDefaultColor: parseHexColor(parsed.meshDefaultColor, defaults.meshDefaultColor),
+      meshDefaultColor: parseMeshDefaultColor(parsed.meshDefaultColor, defaults.meshDefaultColor),
       markerMode: parseMarkerMode(parsed.markerMode),
       markerRadius: parseMarkerRadius(parsed.markerRadius),
       viewMode: parseViewMode(parsed.viewMode),

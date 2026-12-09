@@ -130,7 +130,7 @@ export class MeshViewer {
   private hiddenOriginals = new Set<number>()
   private placeholderTex: THREE.Texture
   private placeholderCanvas: HTMLCanvasElement
-  private meshDefaultColor = '#a0a0a0'
+  private meshDefaultColor = '#a0ff99'
   private lightingMode: LightingMode = 'matte'
 
   playing = true
@@ -1039,8 +1039,11 @@ export class MeshViewer {
 
   resize(): void {
     const parent = this.canvas.parentElement
-    const w = Math.max(1, parent?.clientWidth || this.canvas.clientWidth || 640)
-    const h = Math.max(1, parent?.clientHeight || this.canvas.clientHeight || 480)
+    const rawW = parent?.clientWidth || this.canvas.clientWidth || 0
+    const rawH = parent?.clientHeight || this.canvas.clientHeight || 0
+    if (rawW <= 0 || rawH <= 0) return
+    const w = Math.max(1, rawW)
+    const h = Math.max(1, rawH)
     this.canvasCssW = w
     this.canvasCssH = h
     this.renderer.setSize(w, h, false)

@@ -360,8 +360,9 @@ export class TexturePanel {
 
   resize(): void {
     const parent = this.canvas.parentElement
-    const w = parent?.clientWidth || 400
-    const h = parent?.clientHeight || 400
+    const w = parent?.clientWidth || 0
+    const h = parent?.clientHeight || 0
+    if (w <= 0 || h <= 0) return
     this.canvas.width = w * devicePixelRatio
     this.canvas.height = h * devicePixelRatio
     this.canvas.style.width = `${w}px`
@@ -474,6 +475,7 @@ export class TexturePanel {
   draw(): void {
     const w = this.canvas.clientWidth
     const h = this.canvas.clientHeight
+    if (w <= 0 || h <= 0) return
     this.ctx.clearRect(0, 0, w, h)
     this.drawChecker(w, h)
 

@@ -1,18 +1,18 @@
-/* Tema Unreal profesional (por defecto) */
+/* Tema Unreal (por defecto) */
 :root,
 :root[data-theme='unreal'] {
   --bg: #0e0f11;
   --panel: #121212;
-  --ctrl: #1e2125;
+  --ctrl: #242424;
   --panel-2: var(--ctrl);
-  --ctrl-hover: #262a2f;
+  --ctrl-hover: #283027;
   --border: #2a2e33;
   --border-strong: #3a3f46;
   --text: #d6d9dd;
   --text-2: #8b9097;
   --muted: var(--text-2);
-  --accent: #3ddc6a;
-  --accent-line: #2fbf5b;
+  --accent: #a0ff99;
+  --accent-line: #466f52;
   --sel: #23272c;
   --hover: #202327;
   --warn: #e0b050;
@@ -22,6 +22,11 @@
   --uv-check-a: #1c1e21;
   --uv-check-b: #17191c;
   --uv-empty: #23262a;
+  --pkg-head-bg: #242424;
+  --pkg-head-fg: #acdbb0;
+  --mesh-item-fg: #7b7b7b;
+  --mesh-item-bg: #191919;
+  --mesh-item-active-bg: #222c21;
   --font: 'Inter', 'Segoe UI', system-ui, sans-serif;
   --font-size: 12px;
   --fs-body: 12px;
@@ -44,29 +49,39 @@
 }
 
 :root[data-theme='classic'] {
-  --bg: #12141a;
-  --panel: #1b1f2a;
-  --ctrl: #242a38;
-  --panel-2: var(--ctrl);
-  --ctrl-hover: #2b3244;
-  --border: #32384a;
-  --border-strong: #3d4660;
-  --text: #e8eaf0;
-  --text-2: #9aa3b5;
-  --muted: var(--text-2);
-  --accent: #3d8bfd;
-  --accent-line: #3d8bfd;
-  --sel: #2f3b55;
-  --hover: #2a3145;
-  --warn: #f0c674;
-  --danger: #e35d6a;
-  --ok: #3ecf8e;
-  --vp: #000000;
-  --uv-check-a: #3a3a3a;
-  --uv-check-b: #2a2a2a;
-  --uv-empty: #ddd;
-  --font: 'Inter', 'Segoe UI', system-ui, sans-serif;
-  --font-size: 12px;
+  --accent: #99c7ff;
+  --accent-line: #475a71;
+  --ctrl: #242424;
+  --ctrl-hover: #272b30;
+  --pkg-head-bg: #242424;
+  --pkg-head-fg: #afc2da;
+  --mesh-item-fg: #7b7b7b;
+  --mesh-item-bg: #191919;
+  --mesh-item-active-bg: #21262c;
+}
+
+:root[data-theme='gold'] {
+  --accent: #ffd966;
+  --accent-line: #716647;
+  --ctrl: #242424;
+  --ctrl-hover: #302e27;
+  --pkg-head-bg: #242424;
+  --pkg-head-fg: #dacfaf;
+  --mesh-item-fg: #7b7b7b;
+  --mesh-item-bg: #191919;
+  --mesh-item-active-bg: #2c2921;
+}
+
+:root[data-theme='ice'] {
+  --accent: #99eeff;
+  --accent-line: #476a71;
+  --ctrl: #242424;
+  --ctrl-hover: #272f30;
+  --pkg-head-bg: #242424;
+  --pkg-head-fg: #afd3da;
+  --mesh-item-fg: #7b7b7b;
+  --mesh-item-bg: #191919;
+  --mesh-item-active-bg: #212a2c;
 }
 
 * {
@@ -344,11 +359,15 @@ label.tool-toggle:hover {
 }
 
 .layout {
+  --col-left: var(--left-w);
+  --col-splitl: 5px;
+  --col-right: var(--right-w);
+  --col-splitr: 5px;
   display: grid;
   flex: 1 1 0;
   min-height: 0;
   height: 100%;
-  grid-template-columns: var(--left-w) 5px 1fr 5px var(--right-w);
+  grid-template-columns: var(--col-left) var(--col-splitl) 1fr var(--col-splitr) var(--col-right);
   grid-template-rows: var(--h-menubar) var(--h-toolbar) 1fr 5px auto var(--h-status);
   grid-template-areas:
     'menu menu menu menu menu'
@@ -357,6 +376,23 @@ label.tool-toggle:hover {
     'logsplit logsplit logsplit logsplit logsplit'
     'log log log log log'
     'status status status status status';
+}
+
+.layout.hide-left {
+  --col-left: 0px;
+  --col-splitl: 0px;
+}
+
+.layout.hide-right {
+  --col-right: 0px;
+  --col-splitr: 0px;
+}
+
+.layout.hide-left .left,
+.layout.hide-left .splitter-left,
+.layout.hide-right .right,
+.layout.hide-right .splitter-right {
+  display: none;
 }
 
 .layout > * {
@@ -449,6 +485,29 @@ label.tool-toggle:hover {
   color: var(--accent);
 }
 
+.menu-item.checked {
+  padding-left: 12px;
+}
+
+.menu-item.checked::before {
+  content: '✓';
+  display: inline-block;
+  width: 14px;
+  margin-right: 4px;
+  flex: none;
+  color: var(--accent);
+  font-size: 11px;
+  text-align: center;
+}
+
+.menu-item:not(.checked)::before {
+  content: '';
+  display: inline-block;
+  width: 14px;
+  margin-right: 4px;
+  flex: none;
+}
+
 .menu-item:disabled,
 .menu-item.disabled {
   opacity: 0.45;
@@ -532,6 +591,34 @@ label.tool-toggle:hover {
   background: var(--panel);
   border-bottom: 1px solid var(--border);
   height: var(--h-toolbar);
+  position: relative;
+  z-index: 35;
+}
+
+.toolbar .tb-menu {
+  height: auto;
+}
+
+.toolbar .tb-menu .menu-btn {
+  height: var(--h-ctrl);
+  min-height: var(--h-ctrl);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--ctrl);
+  padding: 0 var(--sp-2);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.toolbar .tb-menu .menu-btn:hover,
+.toolbar .tb-menu.open .menu-btn {
+  background: var(--ctrl-hover);
+  border-color: var(--border-strong);
+}
+
+.toolbar .tb-menu .menu-panel {
+  z-index: 50;
+  min-width: 240px;
 }
 
 .toolbar .sep,
@@ -685,13 +772,13 @@ label.tool-toggle:hover {
 .pkg-head {
   height: var(--h-row);
   padding: 0 8px 0 4px;
-  background: transparent;
+  background: var(--pkg-head-bg);
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  color: var(--text);
+  color: var(--pkg-head-fg);
   font-weight: 500;
   font-size: var(--fs-body);
 }
@@ -737,7 +824,8 @@ label.tool-toggle:hover {
   padding: 0 8px 0 30px;
   border-radius: 0;
   cursor: pointer;
-  color: var(--text);
+  color: var(--mesh-item-fg);
+  background-color: var(--mesh-item-bg);
   border-left: 2px solid transparent;
   display: flex;
   align-items: center;
@@ -754,7 +842,7 @@ label.tool-toggle:hover {
 }
 
 .mesh-item.active {
-  background: var(--sel);
+  background: var(--mesh-item-active-bg);
   border-left-color: var(--accent);
   color: var(--accent);
   font-weight: 500;
@@ -1524,16 +1612,4 @@ label.tool-toggle:hover {
 
 .full {
   width: 100%;
-}
-
-:root[data-theme='classic'] .sec-head {
-  background: #161a24;
-}
-
-:root[data-theme='classic'] .status {
-  background: #0e1016;
-}
-
-:root[data-theme='classic'] .vp-overlay {
-  background: rgba(27, 31, 42, 0.92);
 }
