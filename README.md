@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/media/logo.png" alt="Unreal Skin Editor" width="128">
+  <img src="docs/media/logo.png" alt="Unreal Skin Editor">
 </p>
 
 
@@ -201,7 +201,7 @@ This project is not affiliated with Epic Games or OldUnreal. It does not redistr
 
 
 <p align="center">
-  <img src="docs/media/logo.png" alt="Unreal Skin Editor" width="128">
+  <img src="docs/media/logo.png" alt="Unreal Skin Editor">
 </p>
 
 <p align="left">
