@@ -1052,6 +1052,138 @@ export class MeshViewer {
     }
   }
 
+  getViewportSize(): { width: number; height: number } {
+    return { width: this.canvasCssW, height: this.canvasCssH }
+  }
+
+  getRootRotationY(): number {
+    return this.meshRoot.rotation.y
+  }
+
+  setRootRotationY(y: number): void {
+    this.meshRoot.rotation.y = y
+  }
+
+  getSequenceTime(): number {
+    return this.sequenceTime
+  }
+
+  setSequenceTime(t: number): void {
+    this.sequenceTime = t
+    this.applyFrame(this.currentFrame())
+  }
+
+  /** (seq.rate || 30) * speed — unidades de cuadro por segundo */
+  getAnimRate(): number {
+    const seq = this.meshData?.sequences[this.sequenceIndex]
+    return (seq?.rate || 30) * this.speed
+  }
+
+  snapshotAnimState(): {
+    rotY: number
+    playing: boolean
+    sequenceTime: number
+    autoRotate: boolean
+  } {
+    return {
+      rotY: this.meshRoot.rotation.y,
+      playing: this.playing,
+      sequenceTime: this.sequenceTime,
+      autoRotate: this.autoRotate
+    }
+  }
+
+  restoreAnimState(s: {
+    rotY: number
+    playing: boolean
+    sequenceTime: number
+    autoRotate: boolean
+  }): void {
+    this.meshRoot.rotation.y = s.rotY
+    this.playing = s.playing
+    this.autoRotate = s.autoRotate
+    this.sequenceTime = s.sequenceTime
+    this.applyFrame(this.currentFrame())
+  }
+
+  /**
+   * Captura offscreen del mesh (ignora comparar; en triple usa Frente).
+   * Restaura background, grilla, marcadores, RT y scissor siempre.
+   */
+  renderToCanvas(opts: {
+    width: number
+    height: number
+    transparent: boolean
+    showGrid: boolean
+  }): HTMLCanvasElement {
+    const w = Math.max(1, Math.floor(opts.width))
+    const h = Math.max(1, Math.floor(opts.height))
+    const prevBg = this.scene.background
+    const prevGrid = this.grid.visible
+    const prevMarkOn = this.markOn.value
+    const prevHoverVis = this.hoverGroup.visible
+    const prevPinVis = this.pinGroup.visible
+    const prevClear = new THREE.Color()
+    this.renderer.getClearColor(prevClear)
+    const prevClearAlpha = this.renderer.getClearAlpha()
+    const prevTarget = this.renderer.getRenderTarget()
+    const prevScissor = this.renderer.getScissorTest()
+    const prevVp = new THREE.Vector4()
+    this.renderer.getViewport(prevVp)
+
+    const rt = new THREE.WebGLRenderTarget(w, h)
+    rt.texture.colorSpace = THREE.SRGBColorSpace
+
+    const camSrc = this.viewMode === 'triple' ? this.tripleCams[0] : this.camera
+    const cam = camSrc.clone()
+    cam.aspect = w / h
+    cam.updateProjectionMatrix()
+
+    try {
+      this.markOn.value = 0
+      this.hoverGroup.visible = false
+      this.pinGroup.visible = false
+      this.grid.visible = opts.showGrid
+      if (opts.transparent) {
+        this.scene.background = null
+        this.renderer.setClearColor(0x000000, 0)
+      }
+      this.renderer.setScissorTest(false)
+      this.renderer.setRenderTarget(rt)
+      this.renderer.setViewport(0, 0, w, h)
+      this.renderer.clear()
+      this.renderer.render(this.scene, cam)
+
+      const pixels = new Uint8Array(w * h * 4)
+      this.renderer.readRenderTargetPixels(rt, 0, 0, w, h, pixels)
+      const flipped = new Uint8ClampedArray(w * h * 4)
+      const rowBytes = w * 4
+      for (let y = 0; y < h; y++) {
+        const src = (h - 1 - y) * rowBytes
+        flipped.set(pixels.subarray(src, src + rowBytes), y * rowBytes)
+      }
+      const out = document.createElement('canvas')
+      out.width = w
+      out.height = h
+      const ctx = out.getContext('2d')!
+      ctx.putImageData(new ImageData(flipped, w, h), 0, 0)
+      return out
+    } finally {
+      rt.dispose()
+      this.scene.background = prevBg
+      this.grid.visible = prevGrid
+      this.markOn.value = prevMarkOn
+      this.hoverGroup.visible = prevHoverVis
+      this.pinGroup.visible = prevPinVis
+      this.syncMarkOn()
+      this.updateMarkerVisibility()
+      this.renderer.setClearColor(prevClear, prevClearAlpha)
+      this.renderer.setRenderTarget(prevTarget)
+      this.renderer.setScissorTest(prevScissor)
+      this.renderer.setViewport(prevVp.x, prevVp.y, prevVp.z, prevVp.w)
+    }
+  }
+
   dispose(): void {
     cancelAnimationFrame(this.animId)
     this.canvas.removeEventListener('wheel', this.onWheelTriple)

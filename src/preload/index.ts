@@ -20,6 +20,11 @@ export interface SkinEditorApi {
   writeProject: (filePath: string, data: SkinProject) => Promise<void>
   saveUvTemplatePath: (defaultName: string) => Promise<string | null>
   savePngPath: (defaultName: string) => Promise<string | null>
+  saveFilePath: (opts: {
+    defaultName: string
+    filters?: Array<{ name: string; extensions: string[] }>
+    title?: string
+  }) => Promise<string | null>
   readFile: (filePath: string) => Promise<ArrayBuffer>
   writeFile: (filePath: string, data: ArrayBuffer) => Promise<void>
   writeTempPng: (name: string, data: ArrayBuffer) => Promise<string>
@@ -53,6 +58,7 @@ const api: SkinEditorApi = {
   saveUvTemplatePath: (defaultName) =>
     ipcRenderer.invoke('dialog:saveUvTemplate', defaultName),
   savePngPath: (defaultName) => ipcRenderer.invoke('dialog:savePng', defaultName),
+  saveFilePath: (opts) => ipcRenderer.invoke('dialog:saveFile', opts),
   readFile: (filePath) => ipcRenderer.invoke('fs:readFile', filePath),
   writeFile: (filePath, data) => ipcRenderer.invoke('fs:writeFile', filePath, data),
   writeTempPng: (name, data) => ipcRenderer.invoke('fs:writeTempPng', name, data),

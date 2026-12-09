@@ -113,6 +113,33 @@ function registerIpc(): void {
     return res.filePath
   })
 
+  ipcMain.handle(
+    'dialog:saveFile',
+    async (
+      _e,
+      opts: {
+        defaultName: string
+        filters?: Array<{ name: string; extensions: string[] }>
+        title?: string
+      }
+    ) => {
+      const defaultName =
+        typeof opts?.defaultName === 'string' && opts.defaultName
+          ? opts.defaultName
+          : 'export.bin'
+      const res = await dialog.showSaveDialog(mainWindow!, {
+        title: opts?.title ?? 'Guardar archivo',
+        defaultPath: path.join(app.getPath('desktop'), defaultName),
+        filters: opts?.filters?.length
+          ? opts.filters
+          : [{ name: 'Todos los archivos', extensions: ['*'] }]
+      })
+      if (res.canceled || !res.filePath) return null
+      assertOutsideGameDir(res.filePath, config.gameDir)
+      return res.filePath
+    }
+  )
+
   ipcMain.handle('project:chooseOpen', async () => {
     const res = await dialog.showOpenDialog(mainWindow!, {
       title: 'Abrir proyecto',

@@ -22,6 +22,7 @@ import { ICON_SPRITE, icon } from './icons'
 import { applyLayout, initLayout } from './layout'
 import { bindFileDropZone } from './fileDrop'
 import { runExportChecks, type ExportCheck } from './export/checks'
+import { GIFEncoder, quantize, applyPalette } from 'gifenc'
 
 const api = window.skinEditor
 const app = document.getElementById('app')!
@@ -42,6 +43,9 @@ app.innerHTML =
         <div class="menu-label">Recientes</div>
         <div id="recentProjectsMenu"></div>
         <button type="button" class="menu-item" role="menuitem" id="menuClearRecent">Limpiar recientes</button>
+        <div class="menu-sep"></div>
+        <button type="button" class="menu-item" role="menuitem" id="menuScreenshot">Captura PNG…</button>
+        <button type="button" class="menu-item" role="menuitem" id="menuTurntable">GIF girando…</button>
         <div class="menu-sep"></div>
         <button type="button" class="menu-item" role="menuitem" data-proxy="btnGameDir">Carpeta del juego…</button>
         <button type="button" class="menu-item" role="menuitem" data-proxy="btnScan">Escanear System</button>
@@ -113,6 +117,9 @@ app.innerHTML =
         <button id="btnReset" type="button" class="ib lg" title="Reset vista (R)">${icon('reset')}</button>
         <button id="btnAutoRot" type="button" class="ib lg" title="Auto-rotar">${icon('rot')}</button>
         <button id="btnViewMode" type="button" class="ib lg" title="Vista de 3 ángulos (V)">${icon('cols3')}</button>
+        <span class="sep"></span>
+        <button id="btnScreenshot" type="button" class="ib lg" title="Captura PNG (F9)" disabled>${icon('camera')}</button>
+        <button id="btnTurntable" type="button" class="ib lg" title="GIF girando…" disabled>${icon('turntable')}</button>
         <span class="sep"></span>
         <label class="tool-toggle ib" title="Wireframe"><input id="chkWire" type="checkbox" />${icon('wire')}</label>
         <label class="tool-toggle ib" title="Grilla"><input id="chkGrid" type="checkbox" checked />${icon('grid')}</label>
@@ -311,6 +318,81 @@ app.innerHTML =
     <span class="status-right">Unreal Gold 227</span>
   </footer>
 </div>
+<div id="captureModal" class="modal-back hidden">
+  <div class="modal">
+    <h2>Captura PNG</h2>
+    <div class="row">
+      <label>Tamaño
+        <select id="capSize">
+          <option value="vp1">Viewport ×1</option>
+          <option value="vp2">Viewport ×2</option>
+          <option value="1024">1024×1024</option>
+          <option value="2048">2048×2048</option>
+        </select>
+      </label>
+      <label>Fondo
+        <select id="capBg">
+          <option value="actual">Actual</option>
+          <option value="transparent">Transparente</option>
+        </select>
+      </label>
+    </div>
+    <label class="tool-toggle"><input id="capGrid" type="checkbox" /> Grilla</label>
+    <div id="capError" class="err"></div>
+    <div class="row">
+      <button id="capCancel" type="button">Cancelar</button>
+      <button id="capDo" type="button" class="primary">Guardar PNG…</button>
+    </div>
+  </div>
+</div>
+<div id="gifModal" class="modal-back hidden">
+  <div class="modal">
+    <h2>GIF girando</h2>
+    <div class="row">
+      <label>Tamaño
+        <select id="gifSize">
+          <option value="256">256</option>
+          <option value="384" selected>384</option>
+          <option value="512">512</option>
+        </select>
+      </label>
+      <label>Cuadros
+        <select id="gifFrames">
+          <option value="24">24</option>
+          <option value="36" selected>36</option>
+          <option value="48">48</option>
+          <option value="72">72</option>
+        </select>
+      </label>
+    </div>
+    <div class="row">
+      <label>FPS
+        <select id="gifFps">
+          <option value="15">15</option>
+          <option value="20" selected>20</option>
+          <option value="25">25</option>
+          <option value="30">30</option>
+        </select>
+      </label>
+      <label>Animación
+        <select id="gifAnim">
+          <option value="pose">Pose congelada</option>
+          <option value="anim">Animación actual</option>
+        </select>
+      </label>
+    </div>
+    <p class="hint-line">Fondo: color actual del viewport (GIF sin alfa parcial).</p>
+    <div class="gif-progress-wrap">
+      <div class="gif-progress-bar"><div id="gifProgressFill"></div></div>
+      <span id="gifProgressLabel">0 / 0</span>
+    </div>
+    <div id="gifError" class="err"></div>
+    <div class="row">
+      <button id="gifCancel" type="button">Cancelar</button>
+      <button id="gifDo" type="button" class="primary">Generar GIF…</button>
+    </div>
+  </div>
+</div>
 <div id="exportModal" class="modal-back hidden">
   <div class="modal">
     <h2>Exportar skin</h2>
@@ -364,12 +446,17 @@ const meshSearchCount = document.getElementById('meshSearchCount')!
 const meshSearchClear = document.getElementById('meshSearchClear')!
 const btnExport = document.getElementById('btnExport') as HTMLButtonElement
 const btnExportPanel = document.getElementById('btnExportPanel') as HTMLButtonElement
+const btnScreenshot = document.getElementById('btnScreenshot') as HTMLButtonElement
+const btnTurntable = document.getElementById('btnTurntable') as HTMLButtonElement
 
 let lastLogMsg = ''
 let lastLogCls = ''
+let gifAbort = false
 
 function syncExportButtons(): void {
   btnExportPanel.disabled = btnExport.disabled
+  btnScreenshot.disabled = btnExport.disabled
+  btnTurntable.disabled = btnExport.disabled
 }
 
 function setPlayState(playing: boolean): void {
@@ -2099,6 +2186,12 @@ window.addEventListener(
         return
       }
     }
+    if (e.key === 'F9') {
+      if (isTypingTarget(e.target)) return
+      e.preventDefault()
+      openCaptureModal()
+      return
+    }
     if (isTypingTarget(e.target)) return
     if (e.code === 'Space' || e.key === ' ') {
       if (e.repeat || hasModifier(e)) return
@@ -2186,10 +2279,184 @@ window.addEventListener('resize', () => {
 })
 
 const exportModal = document.getElementById('exportModal')!
+const captureModal = document.getElementById('captureModal')!
+const gifModal = document.getElementById('gifModal')!
 
 function isExportModalOpen(): boolean {
   return !exportModal.classList.contains('hidden')
 }
+
+function stampNow(): string {
+  const d = new Date()
+  const p = (n: number): string => String(n).padStart(2, '0')
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`
+}
+
+function safeMeshFileName(): string {
+  const n = currentMesh?.objectName ?? 'mesh'
+  return n.replace(/[^A-Za-z0-9_-]+/g, '_') || 'mesh'
+}
+
+function canvasToPngBuffer(canvas: HTMLCanvasElement): Promise<ArrayBuffer> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        reject(new Error('No se pudo codificar el PNG'))
+        return
+      }
+      void blob.arrayBuffer().then(resolve, reject)
+    }, 'image/png')
+  })
+}
+
+function resolveCaptureSize(): { width: number; height: number } {
+  const mode = (document.getElementById('capSize') as HTMLSelectElement).value
+  const vp = viewer.getViewportSize()
+  if (mode === 'vp2') return { width: vp.width * 2, height: vp.height * 2 }
+  if (mode === '1024') return { width: 1024, height: 1024 }
+  if (mode === '2048') return { width: 2048, height: 2048 }
+  return { width: vp.width, height: vp.height }
+}
+
+function openCaptureModal(): void {
+  if (!currentMesh) return
+  ;(document.getElementById('capError') as HTMLElement).textContent = ''
+  captureModal.classList.remove('hidden')
+}
+
+function openGifModal(): void {
+  if (!currentMesh) return
+  gifAbort = false
+  ;(document.getElementById('gifError') as HTMLElement).textContent = ''
+  document.getElementById('gifProgressFill')!.style.width = '0%'
+  document.getElementById('gifProgressLabel')!.textContent = '0 / 0'
+  ;(document.getElementById('gifDo') as HTMLButtonElement).disabled = false
+  gifModal.classList.remove('hidden')
+}
+
+document.getElementById('menuScreenshot')!.addEventListener('click', () => openCaptureModal())
+document.getElementById('menuTurntable')!.addEventListener('click', () => openGifModal())
+btnScreenshot.addEventListener('click', () => openCaptureModal())
+btnTurntable.addEventListener('click', () => openGifModal())
+
+document.getElementById('capCancel')!.addEventListener('click', () => {
+  captureModal.classList.add('hidden')
+})
+document.getElementById('capDo')!.addEventListener('click', async () => {
+  const errEl = document.getElementById('capError')!
+  errEl.textContent = ''
+  if (!currentMesh) return
+  try {
+    const size = resolveCaptureSize()
+    const transparent =
+      (document.getElementById('capBg') as HTMLSelectElement).value === 'transparent'
+    const showGrid = (document.getElementById('capGrid') as HTMLInputElement).checked
+    const canvas = viewer.renderToCanvas({
+      width: size.width,
+      height: size.height,
+      transparent,
+      showGrid
+    })
+    const defaultName = `${safeMeshFileName()}_${stampNow()}.png`
+    const path = await api.savePngPath(defaultName)
+    if (!path) return
+    const buf = await canvasToPngBuffer(canvas)
+    await api.writeFile(path, buf)
+    captureModal.classList.add('hidden')
+    log(`PNG guardado: ${path} (${size.width}×${size.height})`, 'ok')
+  } catch (err) {
+    errEl.textContent = err instanceof Error ? err.message : String(err)
+  }
+})
+
+document.getElementById('gifCancel')!.addEventListener('click', () => {
+  if (!(document.getElementById('gifDo') as HTMLButtonElement).disabled) {
+    gifModal.classList.add('hidden')
+    return
+  }
+  gifAbort = true
+})
+
+document.getElementById('gifDo')!.addEventListener('click', async () => {
+  const errEl = document.getElementById('gifError')!
+  errEl.textContent = ''
+  if (!currentMesh) return
+  const size = Number((document.getElementById('gifSize') as HTMLSelectElement).value)
+  const frames = Number((document.getElementById('gifFrames') as HTMLSelectElement).value)
+  const fps = Number((document.getElementById('gifFps') as HTMLSelectElement).value)
+  const animMode = (document.getElementById('gifAnim') as HTMLSelectElement).value
+  const doBtn = document.getElementById('gifDo') as HTMLButtonElement
+  const fill = document.getElementById('gifProgressFill')!
+  const label = document.getElementById('gifProgressLabel')!
+  gifAbort = false
+  doBtn.disabled = true
+  const snap = viewer.snapshotAnimState()
+  viewer.playing = false
+  viewer.autoRotate = false
+  document.getElementById('btnAutoRot')!.classList.toggle('on', false)
+  setPlayState(false)
+  try {
+    const gif = GIFEncoder()
+    const delay = Math.round(1000 / fps)
+    const rot0 = snap.rotY
+    const rate = viewer.getAnimRate()
+    let seqT = snap.sequenceTime
+    for (let i = 0; i < frames; i++) {
+      if (gifAbort) throw new Error('Cancelado')
+      viewer.setRootRotationY(rot0 + (Math.PI * 2 * i) / frames)
+      if (animMode === 'anim') {
+        seqT += rate / fps
+        viewer.setSequenceTime(seqT)
+      }
+      const frameCanvas = viewer.renderToCanvas({
+        width: size,
+        height: size,
+        transparent: false,
+        showGrid: false
+      })
+      const ctx = frameCanvas.getContext('2d')!
+      const imageData = ctx.getImageData(0, 0, size, size)
+      const rgba = imageData.data
+      const palette = quantize(rgba, 256)
+      const index = applyPalette(rgba, palette)
+      gif.writeFrame(index, size, size, {
+        palette,
+        delay,
+        repeat: i === 0 ? 0 : undefined
+      })
+      fill.style.width = `${((i + 1) / frames) * 100}%`
+      label.textContent = `${i + 1} / ${frames}`
+      await new Promise<void>((r) => requestAnimationFrame(() => r()))
+    }
+    gif.finish()
+    const bytes = gif.bytes()
+    const defaultName = `${safeMeshFileName()}_turntable.gif`
+    const path = await api.saveFilePath({
+      defaultName,
+      title: 'Guardar GIF',
+      filters: [{ name: 'GIF', extensions: ['gif'] }]
+    })
+    if (!path) return
+    await api.writeFile(path, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength))
+    gifModal.classList.add('hidden')
+    const kb = Math.round(bytes.byteLength / 1024)
+    log(`GIF guardado: ${path} (${frames} cuadros, ${size}×${size}, ${kb} KB)`, 'ok')
+  } catch (err) {
+    if (gifAbort) {
+      errEl.textContent = 'Cancelado'
+      log('GIF cancelado', 'warn')
+    } else {
+      errEl.textContent = err instanceof Error ? err.message : String(err)
+    }
+  } finally {
+    viewer.restoreAnimState(snap)
+    setPlayState(viewer.playing)
+    document.getElementById('btnAutoRot')!.classList.toggle('on', viewer.autoRotate)
+    doBtn.disabled = false
+    gifAbort = false
+    updateFrameUi()
+  }
+})
 
 document.getElementById('btnExport')!.addEventListener('click', async () => {
   if (!currentMesh) return

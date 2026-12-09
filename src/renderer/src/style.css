@@ -1474,6 +1474,46 @@ label.tool-toggle:hover {
   grid-template-columns: 92px 1fr;
 }
 
+.modal .hint-line {
+  margin: 0;
+  font-size: var(--fs-label);
+  color: var(--text-2);
+}
+
+.modal label.tool-toggle {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.gif-progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gif-progress-bar {
+  flex: 1;
+  height: 6px;
+  background: var(--ctrl);
+  border-radius: var(--r);
+  overflow: hidden;
+}
+
+#gifProgressFill {
+  height: 100%;
+  width: 0%;
+  background: var(--accent-line);
+  transition: width 0.05s linear;
+}
+
+#gifProgressLabel {
+  font-size: var(--fs-label);
+  color: var(--text-2);
+  min-width: 4.5em;
+  text-align: right;
+}
+
 .hidden {
   display: none !important;
 }
