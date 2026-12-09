@@ -1,5 +1,6 @@
 import { UnrealPackageReader } from '@upr'
 import type { MeshData } from '@shared/types'
+import { t } from '@shared/i18n'
 import {
   decodeMip,
   formatName,
@@ -129,7 +130,7 @@ export async function resolveSlotTextures(
   for (const slot of slotIndices(mesh)) {
     const ref = mesh.textures[slot]
     if (!ref?.name) {
-      log(`Original slot ${slot}: sin skin por defecto para slot ${slot}`, 'warn')
+      log(t('log.originalMissing', { slot }), 'warn')
       continue
     }
     try {
@@ -138,17 +139,17 @@ export async function resolveSlotTextures(
       const reader = await getReader(texPath)
       const texObj = findTextureExport(reader, ref.name)
       if (!texObj) {
-        throw new Error(`no se encontró ${ref.name} en ${texPath}`)
+        throw new Error(t('error.textureNotFound', { name: ref.name, path: texPath }))
       }
 
       const data = texObj.readData()
       const mips = data?.mip_maps ?? []
       if (mips.length === 0) {
-        throw new Error('textura sin datos en Mips (posible CompMips de 227)')
+        throw new Error(t('error.textureDataMissing'))
       }
       const mip = mips[0]
       if (!mip || mip.size === 0) {
-        throw new Error('textura sin datos en Mips (posible CompMips de 227)')
+        throw new Error(t('error.textureDataMissing'))
       }
 
       const formatProp = texObj.getProp('Format') ?? texObj.getProp('format')
@@ -185,12 +186,22 @@ export async function resolveSlotTextures(
         sourcePath: texPath
       })
       log(
-        `Original slot ${slot}: ${packageLabel}.${ref.name} (${fmt} ${decoded.width}×${decoded.height})`,
+        t('log.originalLoaded', {
+          slot,
+          package: packageLabel,
+          name: ref.name,
+          format: fmt,
+          width: decoded.width,
+          height: decoded.height
+        }),
         'ok'
       )
     } catch (err) {
       log(
-        `Original slot ${slot}: no se pudo decodificar (${err instanceof Error ? err.message : String(err)})`,
+        t('log.originalDecodeFailed', {
+          slot,
+          message: err instanceof Error ? err.message : String(err)
+        }),
         'warn'
       )
     }

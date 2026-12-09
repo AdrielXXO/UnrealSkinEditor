@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type { ExportSkinRequest, ExportSkinResult } from '@shared/types'
+import type { ExportSkinRequest, ExportSkinResult, Language } from '@shared/types'
+import { tr } from '@shared/i18n'
 import {
   buildIntContent,
   buildLeemeContent,
@@ -17,17 +18,19 @@ function writeTextCrlf(filePath: string, content: string, gameDir: string): void
 
 export async function exportSkinPackage(
   req: ExportSkinRequest,
-  gameDir: string
+  gameDir: string,
+  language: Language
 ): Promise<ExportSkinResult> {
   assertOutsideGameDir(req.outputDir, gameDir)
 
   if (!req.packageName.toLowerCase().startsWith(req.meshName.toLowerCase())) {
-    throw new Error(
-      `El nombre del paquete "${req.packageName}" debe empezar con el nombre del mesh "${req.meshName}".`
-    )
+    throw new Error(tr(language, 'error.packagePrefix', {
+      package: req.packageName,
+      mesh: req.meshName
+    }))
   }
   if (req.skinName.toUpperCase().startsWith('T_')) {
-    throw new Error('El nombre de la skin no puede empezar con T_.')
+    throw new Error(tr(language, 'error.skinTPrefix'))
   }
 
   const rootDir = path.join(req.outputDir, `${req.packageName}_skin`)
@@ -59,6 +62,7 @@ export async function exportSkinPackage(
     skinName: req.skinName,
     folderName: req.folderName,
     pngSourceDir: req.pngSourceDir,
+    language,
     slots: sortedSlots.map((s) => ({
       slotIndex: s.slotIndex,
       hasAlpha: s.hasAlpha
@@ -89,7 +93,8 @@ export async function exportSkinPackage(
     skinName: req.skinName,
     meshName: req.meshName,
     folderName: req.folderName,
-    isStandardPlayer: standard.has(req.meshName)
+    isStandardPlayer: standard.has(req.meshName),
+    language
   })
   const leemePath = path.join(pkgDir, 'LEEME.txt')
   writeTextCrlf(leemePath, leeme, gameDir)

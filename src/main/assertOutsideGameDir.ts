@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { t } from '@shared/i18n'
 
 /**
  * Fail before any write if the resolved path is inside the configured game dir.
@@ -13,8 +14,9 @@ export function assertOutsideGameDir(targetPath: string, gameDir: string): void 
     (!rel.startsWith('..') && !path.isAbsolute(rel))
 
   if (inside) {
-    throw new Error(
-      `Escritura rechazada: "${resolvedTarget}" está dentro de la carpeta del juego (${resolvedGame}).`
-    )
+    throw new Error(t('error.writeInsideGame', {
+      path: resolvedTarget,
+      gameDir: resolvedGame
+    }))
   }
 }

@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { UnrealPackageReader } from '@upr'
 import type { PackageScanResult } from '@shared/types'
+import { t } from '@shared/i18n'
 import { assertOutsideGameDir } from './assertOutsideGameDir'
 import { scanCachePath } from './config'
 
@@ -88,7 +89,7 @@ export async function scanSystemPackages(
 ): Promise<PackageScanResult[]> {
   const systemDir = path.join(gameDir, 'System')
   if (!fs.existsSync(systemDir)) {
-    throw new Error(`No existe System en ${systemDir}`)
+    throw new Error(t('error.systemMissing', { path: systemDir }))
   }
 
   const files = fs

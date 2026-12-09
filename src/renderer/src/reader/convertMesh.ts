@@ -1,4 +1,5 @@
 import { UnrealPackageReader } from '@upr'
+import { t } from '@shared/i18n'
 import type {
   MeshAnimSequenceData,
   MeshData,
@@ -92,7 +93,11 @@ export async function loadMeshFromPackageBuffer(
       (className ? e.className === className : e.className === 'Mesh' || e.className === 'LodMesh')
   )
   if (!entry) {
-    throw new Error(`No se encontró ${objectName} (${className ?? 'Mesh/LodMesh'}) en ${packagePath}`)
+    throw new Error(t('error.meshNotFound', {
+      name: objectName,
+      className: className ?? 'Mesh/LodMesh',
+      path: packagePath
+    }))
   }
 
   const raw = entry.readData() as {
@@ -142,7 +147,7 @@ export async function loadMeshFromPackageBuffer(
     raw.remap_anim_vertices ?? [],
     raw.old_frame_verts ?? 0
   )
-  const altoF0 = frame0HeightUu(vertices, raw.frame_verts)
+  const frame0Height = frame0HeightUu(vertices, raw.frame_verts)
 
   let triangles: MeshTriangleData[]
   let geometrySource: MeshData['geometrySource']
@@ -163,7 +168,10 @@ export async function loadMeshFromPackageBuffer(
     }))
     geometrySource = {
       kind: 'triangles',
-      note: `specialVerts=${specialVerts}, alto f0=${altoF0.toFixed(1)} uu`
+      note: t('mesh.geometryTriangles', {
+        specialVerts,
+        height: frame0Height.toFixed(1)
+      })
     }
   } else if (raw.faces && raw.faces.length > 0) {
     // 227 LodMesh: triangles[] vacío; faces/wedges sí tienen geometría.
@@ -174,12 +182,16 @@ export async function loadMeshFromPackageBuffer(
     )
     geometrySource = {
       kind: 'lod-faces',
-      note: `triangles vacío (${raw.triangles?.length ?? 0}); geometría desde faces/wedges (${raw.faces.length} caras, ${raw.wedges?.length ?? 0} wedges), specialVerts=${specialVerts}, alto f0=${altoF0.toFixed(1)} uu`
+      note: t('mesh.geometryLod', {
+        triangles: raw.triangles?.length ?? 0,
+        faces: raw.faces.length,
+        wedges: raw.wedges?.length ?? 0,
+        specialVerts,
+        height: frame0Height.toFixed(1)
+      })
     }
   } else {
-    throw new Error(
-      `Mesh ${objectName}: triangles vacío y sin faces/wedges utilizables.`
-    )
+    throw new Error(t('error.meshGeometry', { name: objectName }))
   }
 
   const sequences: MeshAnimSequenceData[] = (raw.anim_sequences ?? []).map((s) => ({

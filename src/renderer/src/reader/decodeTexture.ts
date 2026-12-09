@@ -1,3 +1,5 @@
+import { t } from '@shared/i18n'
+
 /** Formatos de textura UE1 / OldUnreal 227 (valores numéricos + nombres). */
 export const FORMAT = {
   P8: 0,
@@ -347,14 +349,14 @@ export function decodeMip(
   const w = mip.width
   const h = mip.height
   if (!mip.data || mip.size === 0 || mip.data.length === 0) {
-    throw new Error('textura sin datos en Mips (posible CompMips de 227)')
+    throw new Error(t('error.textureDataMissing'))
   }
   let fmt = format
   const exp = expectedSize(fmt, w, h)
   if (exp == null || exp !== mip.data.length) {
     const inferred = inferFormatFromSize(mip.data.length, w, h)
     if (inferred == null) {
-      throw new Error(`Formato ${fmt} no soportado (tamaño ${mip.data.length})`)
+      throw new Error(t('error.textureFormat', { format: fmt, size: mip.data.length }))
     }
     fmt = inferred
   }
@@ -363,7 +365,7 @@ export function decodeMip(
   switch (fmt) {
     case FORMAT.P8:
       if (!palette || palette.length < 256 * 4) {
-        throw new Error('P8 sin paleta')
+        throw new Error(t('error.paletteMissing'))
       }
       rgba = decodeP8(mip.data, w, h, palette, opts.masked)
       break
@@ -392,7 +394,7 @@ export function decodeMip(
       rgba = decodeL8(mip.data, w, h)
       break
     default:
-      throw new Error(`Formato ${fmt} no soportado (tamaño ${mip.data.length})`)
+      throw new Error(t('error.textureFormat', { format: fmt, size: mip.data.length }))
   }
   return { width: w, height: h, rgba }
 }

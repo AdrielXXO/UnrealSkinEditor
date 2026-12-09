@@ -1,3 +1,6 @@
+import type { Language } from '@shared/types'
+import { tr } from '@shared/i18n'
+
 export function slotTextureName(skinName: string, slotIndex: number): string {
   return slotIndex === 0 ? skinName : `${skinName}_${slotIndex}`
 }
@@ -7,12 +10,13 @@ export function buildUcContent(opts: {
   skinName: string
   folderName: string
   pngSourceDir: string
+  language: Language
   slots: Array<{ slotIndex: number; hasAlpha: boolean }>
 }): string {
   const lines: string[] = []
   lines.push('//=============================================================================')
-  lines.push(`// ${opts.packageName} - AUTOGENERADO por UnrealSkinEditor`)
-  lines.push(`// Fuente: ${opts.pngSourceDir}`)
+  lines.push(tr(opts.language, 'leeme.ucGenerated', { package: opts.packageName }))
+  lines.push(tr(opts.language, 'leeme.ucSource', { path: opts.pngSourceDir }))
   lines.push('//=============================================================================')
   lines.push(`class ${opts.packageName} expands Object;`)
   lines.push('')
@@ -57,65 +61,68 @@ export function buildLeemeContent(opts: {
   meshName: string
   folderName: string
   isStandardPlayer: boolean
+  language: Language
 }): string {
   const full = `${opts.packageName}.${opts.skinName}`
   const lines: string[] = []
+  const text = (key: Parameters<typeof tr>[1], params?: Record<string, string | number>): string =>
+    tr(opts.language, key, params)
 
-  lines.push(`Unreal Gold 227 — skin ${full}`)
+  lines.push(text('leeme.title', { full }))
   lines.push('')
-  lines.push('Contenido de esta carpeta:')
-  lines.push(`  - Paquete UnrealScript: ${opts.packageName}`)
-  lines.push(`  - Textura de menú / skin: ${full}`)
-  lines.push(`  - PNG en Skins\\${opts.folderName}\\`)
+  lines.push(text('leeme.contents'))
+  lines.push(text('leeme.package', { package: opts.packageName }))
+  lines.push(text('leeme.menuTexture', { full }))
+  lines.push(text('leeme.pngFolder', { folder: opts.folderName }))
   lines.push('')
 
   if (opts.skinType === 'player' && opts.isStandardPlayer) {
-    lines.push('Instalación rápida (jugador, 6 modelos estándar):')
-    lines.push(`  1. Copiá el PNG a C:\\UnrealGold\\MY_MOD\\Skins\\${opts.folderName}\\`)
-    lines.push('  2. Cerrá Unreal.')
-    lines.push('  3. Ejecutá C:\\UnrealGold\\ToolsModding\\build-skins.bat')
-    lines.push('     (regenera el .uc, el .int y el .u).')
-    lines.push('  En este caso no hace falta usar el .uc / .int exportados aquí.')
+    lines.push(text('leeme.quickTitle'))
+    lines.push(text('leeme.quick1', { folder: opts.folderName }))
+    lines.push(text('leeme.quick2'))
+    lines.push(text('leeme.quick3'))
+    lines.push(text('leeme.quick3Note'))
+    lines.push(text('leeme.quickNote'))
     lines.push('')
   }
 
-  lines.push('Instalación manual (jugador u otro mesh):')
-  lines.push(`  1. Copiá ${opts.packageName}_skin\\${opts.packageName} a C:\\UnrealGold\\MY_MOD\\`)
-  lines.push(`  2. Copiá ${opts.packageName}_skin\\Skins a C:\\UnrealGold\\MY_MOD\\Skins\\`)
-  lines.push('  3. Copiá el .int (y .est) a C:\\UnrealGold\\System\\')
-  lines.push('     y a SystemLocalized\\int / SystemLocalized\\est')
-  lines.push('  4. En C:\\UnrealGold\\System\\Unreal.ini agregá:')
+  lines.push(text('leeme.manualTitle'))
+  lines.push(text('leeme.manual1', { package: opts.packageName }))
+  lines.push(text('leeme.manual2', { package: opts.packageName }))
+  lines.push(text('leeme.manual3'))
+  lines.push(text('leeme.manual3Note'))
+  lines.push(text('leeme.manual4'))
   lines.push(`       EditPackages=${opts.packageName}`)
   lines.push(`       ServerPackages=${opts.packageName}`)
-  lines.push('     (EditPackages va ANTES de EditPackages=UBS).')
-  lines.push('  5. Cerrá Unreal y compilá con UCC.exe make desde C:\\UnrealGold\\System')
-  lines.push(`  Importante: el paquete debe empezar con el nombre del mesh (${opts.meshName}).`)
+  lines.push(text('leeme.editPackagesNote'))
+  lines.push(text('leeme.manual5'))
+  lines.push(text('leeme.packageImportant', { mesh: opts.meshName }))
   lines.push('')
 
   if (opts.skinType === 'monster') {
-    lines.push('Monstruo (no aparece en el menú de jugador):')
-    lines.push(`  La textura queda como ${full} y se aplica de dos formas:`)
+    lines.push(text('leeme.monsterTitle'))
+    lines.push(text('leeme.monsterIntro', { full }))
     lines.push('')
-    lines.push('  A) Desde una clase o mutator propio, por ejemplo:')
+    lines.push(text('leeme.monsterA'))
     lines.push(`       Skin=Texture'${full}'`)
-    lines.push('     o por código:')
+    lines.push(text('leeme.orCode'))
     lines.push(
       `       P.Skin = Texture(DynamicLoadObject("${full}", class'Texture'));`
     )
-    lines.push('     (slots extra: P.MultiSkins[n]).')
+    lines.push(text('leeme.extraSlots'))
     lines.push('')
-    lines.push('  B) Con el mod UBS de Adriel: agregá la ruta al índice de skins')
-    lines.push('     en CustomSkins.uc:')
+    lines.push(text('leeme.monsterB'))
+    lines.push(text('leeme.customSkins'))
     lines.push(`       Skin(n)="${full}"`)
     lines.push(`       SkinMesh(n)="${opts.meshName}"`)
-    lines.push('     (límite actual: 64) y compilá.')
+    lines.push(text('leeme.limit'))
     lines.push('')
-    lines.push('  Esta app NO genera el mutator ni la clase.')
+    lines.push(text('leeme.noMutator'))
     lines.push('')
   }
 
-  lines.push('Aviso: los PNG propios son de su autor. No se redistribuyen texturas')
-  lines.push('ni meshes originales del juego.')
+  lines.push(text('leeme.notice1'))
+  lines.push(text('leeme.notice2'))
   lines.push('')
   return lines.join('\n')
 }

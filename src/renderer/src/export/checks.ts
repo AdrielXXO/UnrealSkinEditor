@@ -1,4 +1,5 @@
 import { packageStartsWithMesh, sanitizeSkinName } from '@shared/names'
+import { t } from '@shared/i18n'
 import { isPowerOfTwo, type SlotState } from '../texture-panel/TexturePanel'
 
 export type ExportCheckLevel = 'ok' | 'warn' | 'error'
@@ -49,13 +50,13 @@ export function runExportChecks(ctx: ExportCheckContext): ExportCheck[] {
     checks.push({
       id: 'skin-name',
       level: 'error',
-      message: 'El nombre de la skin está vacío o no es válido.'
+      message: t('check.skinNameInvalid')
     })
   } else {
     checks.push({
       id: 'skin-name',
       level: 'ok',
-      message: `Nombre de skin: ${skinName}`
+      message: t('check.skinName', { name: skinName })
     })
   }
 
@@ -64,13 +65,13 @@ export function runExportChecks(ctx: ExportCheckContext): ExportCheck[] {
     checks.push({
       id: 'package-prefix',
       level: ctx.skinType === 'player' ? 'error' : 'warn',
-      message: `El paquete debe empezar con el nombre del mesh (${ctx.meshName}).`
+      message: t('check.packagePrefix', { mesh: ctx.meshName })
     })
   } else {
     checks.push({
       id: 'package-prefix',
       level: 'ok',
-      message: `Paquete válido respecto al mesh ${ctx.meshName}`
+      message: t('check.packageValid', { mesh: ctx.meshName })
     })
   }
 
@@ -78,19 +79,19 @@ export function runExportChecks(ctx: ExportCheckContext): ExportCheck[] {
     checks.push({
       id: 'output-dir',
       level: 'error',
-      message: 'Falta la carpeta de salida.'
+      message: t('check.outputMissing')
     })
   } else if (pathInsideGameDir(ctx.outputDir, ctx.gameDir)) {
     checks.push({
       id: 'output-dir',
       level: 'error',
-      message: 'La carpeta de salida está dentro de la carpeta del juego.'
+      message: t('check.outputInsideGame')
     })
   } else {
     checks.push({
       id: 'output-dir',
       level: 'ok',
-      message: 'Carpeta de salida fuera del juego'
+      message: t('check.outputOutsideGame')
     })
   }
 
@@ -108,7 +109,7 @@ export function runExportChecks(ctx: ExportCheckContext): ExportCheck[] {
       checks.push({
         id: `${sid}-missing`,
         level: 'error',
-        message: `Slot ${slot.index}: falta textura.`
+        message: t('check.slotMissing', { slot: slot.index })
       })
       continue
     }
@@ -116,7 +117,10 @@ export function runExportChecks(ctx: ExportCheckContext): ExportCheck[] {
       checks.push({
         id: `${sid}-file`,
         level: 'error',
-        message: `Slot ${slot.index}: el archivo ya no existe (${slot.pngPath}).`
+        message: t('check.slotFileMissing', {
+          slot: slot.index,
+          path: slot.pngPath
+        })
       })
     }
     if (
@@ -126,34 +130,48 @@ export function runExportChecks(ctx: ExportCheckContext): ExportCheck[] {
       checks.push({
         id: `${sid}-pot`,
         level: 'warn',
-        message: `Slot ${slot.index}: conviene potencia de 2 y cuadrada (${slot.width}×${slot.height}).`
+        message: t('check.slotPot', {
+          slot: slot.index,
+          width: slot.width,
+          height: slot.height
+        })
       })
     }
     if (slot.original && (slot.width !== slot.original.width || slot.height !== slot.original.height)) {
       checks.push({
         id: `${sid}-size`,
         level: 'warn',
-        message: `Slot ${slot.index}: tamaño ${slot.width}×${slot.height} distinto al original ${slot.original.width}×${slot.original.height}.`
+        message: t('check.slotSize', {
+          slot: slot.index,
+          width: slot.width,
+          height: slot.height,
+          originalWidth: slot.original.width,
+          originalHeight: slot.original.height
+        })
       })
     }
     if (slot.width > 1024 || slot.height > 1024) {
       checks.push({
         id: `${sid}-large`,
         level: 'warn',
-        message: `Slot ${slot.index}: lado > 1024 (${slot.width}×${slot.height}); el paquete puede pesar mucho.`
+        message: t('check.slotLarge', {
+          slot: slot.index,
+          width: slot.width,
+          height: slot.height
+        })
       })
     }
     if (slot.hasAlpha) {
       checks.push({
         id: `${sid}-alpha-dxt`,
         level: 'ok',
-        message: `Slot ${slot.index}: tiene alfa → se exportará con DXT=5.`
+        message: t('check.slotAlphaDxt', { slot: slot.index })
       })
       if (!hasMasked && !hasTranslucent) {
         checks.push({
           id: `${sid}-alpha-unused`,
           level: 'warn',
-          message: `Slot ${slot.index}: tiene alfa pero el mesh no usa Masked ni translúcidos; el alfa no se usará.`
+          message: t('check.slotAlphaUnused', { slot: slot.index })
         })
       }
     }
@@ -161,7 +179,7 @@ export function runExportChecks(ctx: ExportCheckContext): ExportCheck[] {
       checks.push({
         id: `${sid}-masked`,
         level: 'warn',
-        message: `El mesh tiene triángulos Masked y la textura del slot ${slot.index} no tiene alfa.`
+        message: t('check.slotMasked', { slot: slot.index })
       })
     }
   }
@@ -170,7 +188,7 @@ export function runExportChecks(ctx: ExportCheckContext): ExportCheck[] {
     checks.push({
       id: 'paint-export',
       level: 'ok',
-      message: `Se incluirá la pintura al exportar (slots ${ctx.paintSlots.join(', ')}).`
+      message: t('check.paintIncluded', { slots: ctx.paintSlots.join(', ') })
     })
   }
 

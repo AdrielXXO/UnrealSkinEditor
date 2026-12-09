@@ -1,4 +1,5 @@
 import type { MeshData, MeshTriangleData } from '@shared/types'
+import { t } from '@shared/i18n'
 import { bindFileDropZone } from '../fileDrop'
 import type { PaintShape, PaintTool } from '../paint/PaintLayers'
 import { decodeTga } from './tga'
@@ -27,6 +28,7 @@ export interface SlotState {
   lastReload: string | null
   error: string | null
   sizeChangeWarn: string | null
+  sizeChangeFrom: { width: number; height: number } | null
 }
 
 const SUPPORTED_EXT = new Set(['png', 'bmp', 'jpg', 'jpeg', 'tga'])
@@ -55,7 +57,7 @@ export class TexturePanel {
   showUvMarker = true
   markerColor = '#ff2a2a'
   markerRadius = 3
-  uvColor = '#00e5ff'
+  uvColor = '#a0ff99'
   uvOpacity = 0.85
   private zoom = 1
   private panX = 0
@@ -121,29 +123,35 @@ export class TexturePanel {
   handleDroppedFiles(files: File[], slot?: number, source = 'UV'): void {
     const targetSlot = slot ?? this.selectedSlot
     if (files.length === 0) {
-      this.onDropLog?.(`[drop ${source}] archivos=0, ruta=, ext=, slot=${targetSlot}`, 'warn')
-      this.onDropLog?.(`[drop ${source}] descartado: sin archivos`, 'warn')
+      this.onDropLog?.(t('log.dropEmpty', { source, slot: targetSlot }), 'warn')
+      this.onDropLog?.(t('log.dropNoFiles', { source }), 'warn')
       return
     }
     const file = files[0]
     const filePath = this.getPathForFile?.(file) ?? ''
     const ext = filePath ? extOf(filePath) : extOf(file.name)
     this.onDropLog?.(
-      `[drop ${source}] archivos=${files.length}, ruta=${filePath || '(vacía)'}, ext=${ext || '?'}, slot=${targetSlot}`
+      t('log.dropDetails', {
+        source,
+        count: files.length,
+        path: filePath || '-',
+        ext: ext || '?',
+        slot: targetSlot
+      })
     )
     if (!filePath) {
-      this.onDropLog?.(`[drop ${source}] descartado: sin ruta`, 'warn')
+      this.onDropLog?.(t('log.dropNoPath', { source }), 'warn')
       this.onDropUnsupported?.(file.name)
       return
     }
     if (!SUPPORTED_EXT.has(ext)) {
-      this.onDropLog?.(`[drop ${source}] descartado: extensión no soportada`, 'warn')
+      this.onDropLog?.(t('log.dropUnsupported', { source }), 'warn')
       this.onDropUnsupported?.(file.name)
       return
     }
     if (files.length > 1) {
       this.onDropLog?.(
-        `[drop ${source}] se usó el primer archivo de ${files.length} soltados`,
+        t('log.dropFirstOnly', { source, count: files.length }),
         'warn'
       )
     }
@@ -172,6 +180,17 @@ export class TexturePanel {
   }
 
   getSlots(): SlotState[] {
+    for (const slot of this.slots.values()) {
+      if (slot.sizeChangeFrom) {
+        slot.sizeChangeWarn = t('slot.sizeChanged', {
+          slot: slot.index,
+          oldWidth: slot.sizeChangeFrom.width,
+          oldHeight: slot.sizeChangeFrom.height,
+          width: slot.width,
+          height: slot.height
+        })
+      }
+    }
     return [...this.slots.values()].sort((a, b) => a.index - b.index)
   }
 
@@ -208,6 +227,7 @@ export class TexturePanel {
     s.lastReload = null
     s.error = null
     s.sizeChangeWarn = null
+    s.sizeChangeFrom = null
     s.hasAlpha = null
     if (this.isOriginalVisible(slot) && s.original) {
       s.width = s.original.width
@@ -265,7 +285,7 @@ export class TexturePanel {
   async setPng(slot: number, filePath: string, buffer: ArrayBuffer): Promise<SlotState> {
     const ext = extOf(filePath)
     if (!SUPPORTED_EXT.has(ext)) {
-      throw new Error(`Archivo no soportado: .${ext || '?'}`)
+      throw new Error(t('slot.unsupportedExt', { ext: ext || '?' }))
     }
 
     let image: SlotImage
@@ -292,8 +312,16 @@ export class TexturePanel {
     const prev = this.slots.get(slot)
     const state = prev ?? emptySlot(slot, null)
     let sizeChangeWarn: string | null = null
+    let sizeChangeFrom: { width: number; height: number } | null = null
     if (prev && prev.width > 0 && (prev.width !== width || prev.height !== height)) {
-      sizeChangeWarn = `Slot ${slot}: la textura cambió de ${prev.width}×${prev.height} a ${width}×${height}.`
+      sizeChangeFrom = { width: prev.width, height: prev.height }
+      sizeChangeWarn = t('slot.sizeChanged', {
+        slot,
+        oldWidth: prev.width,
+        oldHeight: prev.height,
+        width,
+        height
+      })
     }
 
     state.pngPath = filePath
@@ -305,6 +333,7 @@ export class TexturePanel {
     state.lastReload = new Date().toLocaleTimeString()
     state.error = null
     state.sizeChangeWarn = sizeChangeWarn
+    state.sizeChangeFrom = sizeChangeFrom
     this.slots.set(slot, state)
     this.draw()
     return state
@@ -341,7 +370,7 @@ export class TexturePanel {
     }
     this.drawUvOverlay(ctx, w, h, 1)
     return new Promise((resolve, reject) => {
-      c.toBlob((b) => (b ? resolve(b) : reject(new Error('toBlob falló'))), 'image/png')
+      c.toBlob((b) => (b ? resolve(b) : reject(new Error(t('error.toBlob')))), 'image/png')
     })
   }
 
@@ -353,7 +382,7 @@ export class TexturePanel {
     const ctx = c.getContext('2d')!
     ctx.drawImage(image, 0, 0)
     const blob = await new Promise<Blob>((resolve, reject) => {
-      c.toBlob((b) => (b ? resolve(b) : reject(new Error('toBlob falló'))), 'image/png')
+      c.toBlob((b) => (b ? resolve(b) : reject(new Error(t('error.toBlob')))), 'image/png')
     })
     return blob.arrayBuffer()
   }
@@ -509,9 +538,9 @@ export class TexturePanel {
       this.ctx.fillStyle = text2
       this.ctx.font = '500 11px Inter, Segoe UI, sans-serif'
       this.ctx.textAlign = 'left'
-      this.ctx.fillText('Original', x + 6, y + 14)
+      this.ctx.fillText(t('viewer.original'), x + 6, y + 14)
       this.ctx.textAlign = 'right'
-      this.ctx.fillText('Mía', x + dw - 6, y + 14)
+      this.ctx.fillText(t('viewer.mine'), x + dw - 6, y + 14)
     } else if (img) {
       this.ctx.drawImage(img, x, y, dw, dh)
     } else {
@@ -522,7 +551,7 @@ export class TexturePanel {
       this.ctx.fillStyle = textColor
       this.ctx.font = '500 20px Inter, Segoe UI, sans-serif'
       this.ctx.textAlign = 'center'
-      this.ctx.fillText(`Slot ${this.selectedSlot}`, x + dw / 2, y + dh / 2)
+      this.ctx.fillText(t('slot.status', { slot: this.selectedSlot }), x + dw / 2, y + dh / 2)
     }
 
     const paint = this.getPaintCanvas?.(this.selectedSlot)
@@ -791,7 +820,7 @@ export class TexturePanel {
         highlight.classList.toggle('drop-active', on)
         if (this.dropHint) {
           this.dropHint.textContent = on
-            ? `Soltá la imagen para el slot ${this.selectedSlot}`
+            ? t('viewer.dropSlot', { slot: this.selectedSlot })
             : ''
         }
       },
@@ -858,7 +887,8 @@ function emptySlot(index: number, defaultName: string | null): SlotState {
     originalHidden: false,
     lastReload: null,
     error: null,
-    sizeChangeWarn: null
+    sizeChangeWarn: null,
+    sizeChangeFrom: null
   }
 }
 
@@ -878,7 +908,7 @@ function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image()
     img.onload = () => resolve(img)
-    img.onerror = () => reject(new Error('No se pudo cargar la imagen'))
+    img.onerror = () => reject(new Error(t('error.imageLoad')))
     img.src = url
   })
 }

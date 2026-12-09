@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { AppConfig, ExportSkinRequest, SkinProject } from '@shared/types'
+import { setI18nLanguage, t } from '@shared/i18n'
 import { assertOutsideGameDir } from './assertOutsideGameDir'
 import { loadConfig, saveConfig } from './config'
 import { exportSkinPackage } from './exportSkin'
@@ -13,6 +14,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 let mainWindow: BrowserWindow | null = null
 let config = loadConfig()
+setI18nLanguage(config.language)
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -65,17 +67,22 @@ function createWindow(): void {
 }
 
 function registerIpc(): void {
+  ipcMain.on('i18n:getLanguageSync', (event) => {
+    event.returnValue = config.language
+  })
+
   ipcMain.handle('config:get', () => config)
 
   ipcMain.handle('config:set', (_e, partial: Partial<AppConfig>) => {
     config = { ...config, ...partial }
+    if (partial.language) setI18nLanguage(config.language)
     saveConfig(config)
     return config
   })
 
   ipcMain.handle('dialog:chooseGameDir', async () => {
     const res = await dialog.showOpenDialog(mainWindow!, {
-      title: 'Carpeta del juego (Unreal Gold)',
+      title: t('dialog.gameDir'),
       properties: ['openDirectory']
     })
     if (res.canceled || !res.filePaths[0]) return null
@@ -86,7 +93,7 @@ function registerIpc(): void {
 
   ipcMain.handle('dialog:chooseExportDir', async () => {
     const res = await dialog.showOpenDialog(mainWindow!, {
-      title: 'Carpeta de salida de la skin',
+      title: t('dialog.exportDir'),
       defaultPath: config.lastExportDir ?? app.getPath('desktop'),
       properties: ['openDirectory', 'createDirectory']
     })
@@ -100,10 +107,10 @@ function registerIpc(): void {
 
   ipcMain.handle('dialog:chooseTexture', async () => {
     const res = await dialog.showOpenDialog(mainWindow!, {
-      title: 'Cargar textura',
+      title: t('dialog.loadTexture'),
       filters: [
-        { name: 'Imágenes', extensions: ['png', 'bmp', 'jpg', 'jpeg', 'tga'] },
-        { name: 'Todos los archivos', extensions: ['*'] }
+        { name: t('dialog.images'), extensions: ['png', 'bmp', 'jpg', 'jpeg', 'tga'] },
+        { name: t('dialog.allFiles'), extensions: ['*'] }
       ],
       properties: ['openFile']
     })
@@ -113,7 +120,7 @@ function registerIpc(): void {
 
   ipcMain.handle('dialog:saveUvTemplate', async (_e, defaultName: string) => {
     const res = await dialog.showSaveDialog(mainWindow!, {
-      title: 'Exportar plantilla UV',
+      title: t('dialog.exportUv'),
       defaultPath: path.join(config.lastExportDir ?? app.getPath('desktop'), defaultName),
       filters: [{ name: 'PNG', extensions: ['png'] }]
     })
@@ -124,7 +131,7 @@ function registerIpc(): void {
 
   ipcMain.handle('dialog:savePng', async (_e, defaultName: string) => {
     const res = await dialog.showSaveDialog(mainWindow!, {
-      title: 'Exportar PNG',
+      title: t('dialog.exportPng'),
       defaultPath: path.join(app.getPath('desktop'), defaultName),
       filters: [{ name: 'PNG', extensions: ['png'] }]
     })
@@ -148,11 +155,11 @@ function registerIpc(): void {
           ? opts.defaultName
           : 'export.bin'
       const res = await dialog.showSaveDialog(mainWindow!, {
-        title: opts?.title ?? 'Guardar archivo',
+        title: opts?.title ?? t('dialog.saveFile'),
         defaultPath: path.join(app.getPath('desktop'), defaultName),
         filters: opts?.filters?.length
           ? opts.filters
-          : [{ name: 'Todos los archivos', extensions: ['*'] }]
+          : [{ name: t('dialog.allFiles'), extensions: ['*'] }]
       })
       if (res.canceled || !res.filePath) return null
       assertOutsideGameDir(res.filePath, config.gameDir)
@@ -162,9 +169,9 @@ function registerIpc(): void {
 
   ipcMain.handle('project:chooseOpen', async () => {
     const res = await dialog.showOpenDialog(mainWindow!, {
-      title: 'Abrir proyecto',
+      title: t('dialog.openProject'),
       defaultPath: app.getPath('documents'),
-      filters: [{ name: 'Proyecto UnrealSkinEditor', extensions: ['usproj'] }],
+      filters: [{ name: t('dialog.projectFilter'), extensions: ['usproj'] }],
       properties: ['openFile']
     })
     if (res.canceled || !res.filePaths[0]) return null
@@ -178,9 +185,9 @@ function registerIpc(): void {
         : 'skin.usproj'
     const withExt = /\.usproj$/i.test(base) ? base : `${base}.usproj`
     const res = await dialog.showSaveDialog(mainWindow!, {
-      title: 'Guardar proyecto',
+      title: t('dialog.saveProject'),
       defaultPath: path.join(app.getPath('documents'), withExt),
-      filters: [{ name: 'Proyecto UnrealSkinEditor', extensions: ['usproj'] }]
+      filters: [{ name: t('dialog.projectFilter'), extensions: ['usproj'] }]
     })
     if (res.canceled || !res.filePath) return null
     return /\.usproj$/i.test(res.filePath) ? res.filePath : `${res.filePath}.usproj`
@@ -190,7 +197,7 @@ function registerIpc(): void {
     const raw = fs.readFileSync(filePath, 'utf8')
     const data = JSON.parse(raw) as SkinProject
     if (!data || data.version !== 1 || data.app !== 'UnrealSkinEditor') {
-      throw new Error('Proyecto inválido o versión no soportada')
+      throw new Error(t('project.invalid'))
     }
     return data
   })
@@ -198,7 +205,7 @@ function registerIpc(): void {
   ipcMain.handle('project:write', async (_e, filePath: string, data: SkinProject) => {
     assertOutsideGameDir(filePath, config.gameDir)
     if (!data || data.version !== 1 || data.app !== 'UnrealSkinEditor') {
-      throw new Error('Datos de proyecto inválidos')
+      throw new Error(t('project.invalidData'))
     }
     fs.mkdirSync(path.dirname(filePath), { recursive: true })
     fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8')
@@ -266,7 +273,7 @@ function registerIpc(): void {
 
   ipcMain.handle('export:skin', async (_e, req: ExportSkinRequest) => {
     assertOutsideGameDir(req.outputDir, config.gameDir)
-    const result = await exportSkinPackage(req, config.gameDir)
+    const result = await exportSkinPackage(req, config.gameDir, config.language)
     config = { ...config, lastExportDir: req.outputDir }
     saveConfig(config)
     return result

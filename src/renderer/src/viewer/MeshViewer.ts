@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { TrackballControls } from 'three/examples/jsm/controls/TrackballControls.js'
 import type { LightingMode, MarkerMode, MeshData, MeshTriangleData, ViewMode } from '@shared/types'
+import { t } from '@shared/i18n'
 import { isTypingTarget } from '../keyboard'
 import {
   buildUvIndex,
@@ -375,10 +376,8 @@ export class MeshViewer {
   private handleShaderError(): void {
     if (this.uvMarkShaderDisabled) return
     this.uvMarkShaderDisabled = true
-    console.error('[viewer] el shader del marcador 2D falló; se desactiva el parche')
-    this.onShaderFailure?.(
-      'El marcador 2D pintado se desactivó por un error de shader; el mesh se muestra sin él (ver consola).'
-    )
+    console.error(`[viewer] ${t('error.shaderMarker')}`)
+    this.onShaderFailure?.(t('error.shaderMarker'))
     this.syncMarkOn()
     queueMicrotask(() => {
       this.rebuildMaterials()
@@ -1076,7 +1075,7 @@ export class MeshViewer {
     this.applyFrame(this.currentFrame())
   }
 
-  /** (seq.rate || 30) * speed — unidades de cuadro por segundo */
+  /** (seq.rate || 30) * speed - unidades de cuadro por segundo */
   getAnimRate(): number {
     const seq = this.meshData?.sequences[this.sequenceIndex]
     return (seq?.rate || 30) * this.speed

@@ -3,12 +3,14 @@ import type {
   AppConfig,
   ExportSkinRequest,
   ExportSkinResult,
+  Language,
   PackageScanResult,
   SkinProject,
   WatcherEvent
 } from '@shared/types'
 
 export interface SkinEditorApi {
+  getLanguageSync: () => Language
   getConfig: () => Promise<AppConfig>
   setConfig: (partial: Partial<AppConfig>) => Promise<AppConfig>
   chooseGameDir: () => Promise<string | null>
@@ -46,6 +48,7 @@ export interface SkinEditorApi {
 }
 
 const api: SkinEditorApi = {
+  getLanguageSync: () => ipcRenderer.sendSync('i18n:getLanguageSync') as Language,
   getConfig: () => ipcRenderer.invoke('config:get'),
   setConfig: (partial) => ipcRenderer.invoke('config:set', partial),
   chooseGameDir: () => ipcRenderer.invoke('dialog:chooseGameDir'),

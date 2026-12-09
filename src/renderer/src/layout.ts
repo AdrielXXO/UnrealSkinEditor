@@ -1,4 +1,5 @@
 import { DEFAULT_LAYOUT, type LayoutConfig } from '@shared/types'
+import { t } from '@shared/i18n'
 
 export type LayoutPersistFn = (layout: LayoutConfig) => void
 export type LayoutResizeFn = () => void
@@ -82,14 +83,14 @@ export function applyCssVars(): void {
   updatePanelMenuState()
 }
 
-function updateLogToggleLabels(): void {
-  const label = state.logOpen ? 'Registro ▴' : 'Registro ▾'
+export function updateLogToggleLabels(): void {
+  const label = t(state.logOpen ? 'status.logOpen' : 'status.logClosed')
   for (const el of document.querySelectorAll('[data-log-toggle]')) {
     el.textContent = label
   }
   const menuItem = document.querySelector('[data-action="toggle-log"]')
   if (menuItem) {
-    menuItem.textContent = state.logOpen ? 'Ocultar registro' : 'Mostrar registro'
+    menuItem.textContent = t(state.logOpen ? 'menu.hideLog' : 'menu.showLog')
   }
 }
 

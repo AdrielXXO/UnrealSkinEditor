@@ -1,19 +1,21 @@
+import { t } from '@shared/i18n'
+
 /**
  * Decodificador TGA mínimo: tipos 2 (sin comprimir) y 10 (RLE), 24/32 bits, sin colormap.
  * Bit 5 del descriptor = origen arriba.
  */
 export function decodeTga(buffer: ArrayBuffer): HTMLCanvasElement {
   const view = new DataView(buffer)
-  if (view.byteLength < 18) throw new Error('TGA inválido (cabecera corta)')
+  if (view.byteLength < 18) throw new Error(t('error.tgaShortHeader'))
 
   const idLength = view.getUint8(0)
   const colorMapType = view.getUint8(1)
   const imageType = view.getUint8(2)
   if (colorMapType !== 0) {
-    throw new Error('TGA no soportado (colormap)')
+    throw new Error(t('error.tgaColorMap'))
   }
   if (imageType !== 2 && imageType !== 10) {
-    throw new Error(`TGA no soportado (tipo ${imageType})`)
+    throw new Error(t('error.tgaType', { type: imageType }))
   }
 
   const width = view.getUint16(12, true)
@@ -21,14 +23,14 @@ export function decodeTga(buffer: ArrayBuffer): HTMLCanvasElement {
   const pixelDepth = view.getUint8(16)
   const descriptor = view.getUint8(17)
   if (pixelDepth !== 24 && pixelDepth !== 32) {
-    throw new Error(`TGA no soportado (profundidad ${pixelDepth})`)
+    throw new Error(t('error.tgaDepth', { depth: pixelDepth }))
   }
-  if (width <= 0 || height <= 0) throw new Error('TGA inválido (tamaño)')
+  if (width <= 0 || height <= 0) throw new Error(t('error.tgaSize'))
 
   const bytesPerPixel = pixelDepth / 8
   const topOrigin = (descriptor & 0x20) !== 0
   let offset = 18 + idLength
-  if (offset > view.byteLength) throw new Error('TGA inválido (offset)')
+  if (offset > view.byteLength) throw new Error(t('error.tgaOffset'))
 
   const rgba = new Uint8ClampedArray(width * height * 4)
 
