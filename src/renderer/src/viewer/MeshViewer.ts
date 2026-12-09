@@ -76,6 +76,37 @@ interface MarkerItem {
 const ROLL_SPEED = THREE.MathUtils.degToRad(70)
 const MAX_MARKERS = 8
 
+// GLSL no permite funciones dentro de main(); vMapUv se declara en map_pars_fragment.
+const UV_MARK_DECL = `
+uniform vec4 uMarkHover;
+uniform vec4 uMarkPin;
+uniform vec3 uMarkColor;
+uniform vec3 uMarkRing;
+uniform float uMarkRadius;
+uniform float uMarkSlot;
+uniform float uMarkOn;
+uniform float uSlotId;
+uniform vec2 uTexSize;
+float markDisc(vec4 m, float rpx) {
+  if (m.z < 0.5) return 0.0;
+  float d = length((vMapUv - m.xy) * uTexSize);
+  float soft = max(rpx * 0.35, 1.0);
+  return 1.0 - smoothstep(rpx - soft, rpx, d);
+}
+`
+const UV_MARK_BODY = `
+if (uMarkOn > 0.5 && abs(uMarkSlot - uSlotId) < 0.5) {
+  float rpx = uMarkRadius * max(uTexSize.x, uTexSize.y);
+  float h = markDisc(uMarkHover, rpx) * 0.65;
+  float p = markDisc(uMarkPin, rpx);
+  float ring = p > 0.0
+    ? smoothstep(rpx * 0.78, rpx * 0.9, length((vMapUv - uMarkPin.xy) * uTexSize)) * p
+    : 0.0;
+  outgoingLight = mix(outgoingLight, uMarkColor, max(h, p * 0.92));
+  outgoingLight = mix(outgoingLight, uMarkRing, ring * 0.9);
+}
+`
+
 export class MeshViewer {
   readonly renderer: THREE.WebGLRenderer
   readonly scene: THREE.Scene
@@ -113,7 +144,8 @@ export class MeshViewer {
   autoRotate = false
   softFilter = true
   drawScale = 1
-  private clock = new THREE.Clock()
+  private timer = new THREE.Timer()
+  private uvMarkShaderDisabled = false
 
   private rollKeys = new Set<'KeyQ' | 'KeyE'>()
   private pointerInside = false
@@ -179,11 +211,14 @@ export class MeshViewer {
   }
 
   onFrame?: (frame: number, total: number) => void
+  onShaderFailure?: (msg: string) => void
 
   constructor(private canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
+    this.renderer.debug.checkShaderErrors = true
+    this.renderer.debug.onShaderError = () => this.handleShaderError()
 
     this.scene = new THREE.Scene()
     this.scene.background = new THREE.Color(0x000000)
@@ -259,12 +294,68 @@ export class MeshViewer {
 
   setLightingMode(mode: LightingMode): void {
     this.lightingMode = mode
+    this.rebuildMaterials()
+  }
+
+  getDiagnostics(): {
+    groups: number
+    bbox: [number, number, number]
+    canvas: [number, number]
+  } {
+    const size = this.computeFrameBounds().getSize(new THREE.Vector3())
+    return {
+      groups: this.groups.length,
+      bbox: [size.x, size.y, size.z],
+      canvas: [this.renderer.domElement.width, this.renderer.domElement.height]
+    }
+  }
+
+  private rebuildMaterials(): void {
     for (const g of this.groups) {
       const next = this.createMaterial(flagSet(g.flagNames), g.textureIndex) as TexturedMaterial
       next.map = g.material.map
       g.material.dispose()
       g.material = next
       g.mesh.material = next
+    }
+  }
+
+  private handleShaderError(): void {
+    if (this.uvMarkShaderDisabled) return
+    this.uvMarkShaderDisabled = true
+    console.error('[viewer] el shader del marcador 2D falló; se desactiva el parche')
+    this.onShaderFailure?.(
+      'El marcador 2D pintado se desactivó por un error de shader; el mesh se muestra sin él (ver consola).'
+    )
+    this.syncMarkOn()
+    queueMicrotask(() => {
+      this.rebuildMaterials()
+      this.refreshUvHitsFromUniforms()
+      this.updateMarkerVisibility()
+      this.updateMarkerPositions()
+    })
+  }
+
+  private refreshUvHitsFromUniforms(): void {
+    if (!this.meshData || this.activeMarkSlot < 0) return
+    const idx = this.getUvIndex(this.activeMarkSlot)
+    if (this.hoverUvActive) {
+      this.hoverHits = queryUvIndex(
+        idx,
+        this.meshData,
+        this.markHover.value.x * 256,
+        this.markHover.value.y * 256,
+        MAX_MARKERS
+      )
+    }
+    if (this.pinUvActive) {
+      this.pinHits = queryUvIndex(
+        idx,
+        this.meshData,
+        this.markPin.value.x * 256,
+        this.markPin.value.y * 256,
+        MAX_MARKERS
+      )
     }
   }
 
@@ -289,31 +380,13 @@ export class MeshViewer {
   setUvMarkerMode(mode: MarkerMode): void {
     this.markerMode = mode
     this.syncMarkOn()
-    if (mode === '2d' || !this.meshData || this.activeMarkSlot < 0) {
-      if (mode === '2d') {
+    if ((mode === '2d' && !this.uvMarkShaderDisabled) || !this.meshData || this.activeMarkSlot < 0) {
+      if (mode === '2d' && !this.uvMarkShaderDisabled) {
         this.hoverHits = []
         this.pinHits = []
       }
     } else {
-      const idx = this.getUvIndex(this.activeMarkSlot)
-      if (this.hoverUvActive) {
-        this.hoverHits = queryUvIndex(
-          idx,
-          this.meshData,
-          this.markHover.value.x * 256,
-          this.markHover.value.y * 256,
-          MAX_MARKERS
-        )
-      }
-      if (this.pinUvActive) {
-        this.pinHits = queryUvIndex(
-          idx,
-          this.meshData,
-          this.markPin.value.x * 256,
-          this.markPin.value.y * 256,
-          MAX_MARKERS
-        )
-      }
+      this.refreshUvHitsFromUniforms()
     }
     this.updateMarkerVisibility()
     this.updateMarkerPositions()
@@ -324,7 +397,8 @@ export class MeshViewer {
   }
 
   private syncMarkOn(): void {
-    this.markOn.value = this.markersVisible && this.markerMode !== '3d' ? 1 : 0
+    this.markOn.value =
+      this.markersVisible && this.markerMode !== '3d' && !this.uvMarkShaderDisabled ? 1 : 0
   }
 
   private slotUniforms(slot: number): {
@@ -343,6 +417,7 @@ export class MeshViewer {
   }
 
   private patchUvMarkShader(material: THREE.Material, textureIndex: number): void {
+    if (this.uvMarkShaderDisabled) return
     const slotU = this.slotUniforms(textureIndex)
     const shared = {
       uMarkHover: this.markHover,
@@ -357,46 +432,16 @@ export class MeshViewer {
     }
     material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, shared)
-      shader.fragmentShader =
-        `
-uniform vec4 uMarkHover;
-uniform vec4 uMarkPin;
-uniform vec3 uMarkColor;
-uniform vec3 uMarkRing;
-uniform float uMarkRadius;
-uniform float uMarkSlot;
-uniform float uMarkOn;
-uniform float uSlotId;
-uniform vec2 uTexSize;
-` + shader.fragmentShader
-      shader.fragmentShader = shader.fragmentShader.replace(
-        '#include <opaque_fragment>',
-        `
-float markDisc(vec4 m, float rpx) {
-  if (m.z < 0.5) return 0.0;
-  float d = length((vMapUv - m.xy) * uTexSize);
-  float soft = max(rpx * 0.35, 1.0);
-  return 1.0 - smoothstep(rpx - soft, rpx, d);
-}
-if (uMarkOn > 0.5 && abs(uMarkSlot - uSlotId) < 0.5) {
-  float rpx = uMarkRadius * max(uTexSize.x, uTexSize.y);
-  float h = markDisc(uMarkHover, rpx) * 0.65;
-  float p = markDisc(uMarkPin, rpx);
-  float ring = p > 0.0
-    ? smoothstep(rpx * 0.78, rpx * 0.9, length((vMapUv - uMarkPin.xy) * uTexSize)) * p
-    : 0.0;
-  outgoingLight = mix(outgoingLight, uMarkColor, max(h, p * 0.92));
-  outgoingLight = mix(outgoingLight, uMarkRing, ring * 0.9);
-}
-#include <opaque_fragment>
-`
-      )
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <map_pars_fragment>', `#include <map_pars_fragment>\n${UV_MARK_DECL}`)
+        .replace('#include <opaque_fragment>', `${UV_MARK_BODY}\n#include <opaque_fragment>`)
     }
-    material.customProgramCacheKey = () => 'uvmark1'
+    material.customProgramCacheKey = () => 'uvmark2'
   }
 
   private createMaterial(flags: Set<string>, textureIndex: number): THREE.Material {
     const hasUserTex = this.textures.has(textureIndex)
+    // El parche del marcador necesita map: vMapUv solo existe con USE_MAP.
     const map = this.textures.get(textureIndex) ?? this.placeholderTex
     const common = {
       color: hasUserTex ? 0xcccccc : 0xffffff,
@@ -654,7 +699,7 @@ if (uMarkOn > 0.5 && abs(uMarkSlot - uSlotId) < 0.5) {
     this.activeMarkSlot = slot
     this.markSlot.value = slot
 
-    if (!this.meshData || this.markerMode === '2d') {
+    if (!this.meshData || (this.markerMode === '2d' && !this.uvMarkShaderDisabled)) {
       if (kind === 'hover') this.hoverHits = []
       else this.pinHits = []
       this.updateMarkerVisibility()
@@ -671,8 +716,8 @@ if (uMarkOn > 0.5 && abs(uMarkSlot - uSlotId) < 0.5) {
 
   resize(): void {
     const parent = this.canvas.parentElement
-    const w = parent?.clientWidth || this.canvas.clientWidth || 640
-    const h = parent?.clientHeight || this.canvas.clientHeight || 480
+    const w = Math.max(1, parent?.clientWidth || this.canvas.clientWidth || 640)
+    const h = Math.max(1, parent?.clientHeight || this.canvas.clientHeight || 480)
     this.renderer.setSize(w, h, false)
     this.camera.aspect = w / h
     this.camera.updateProjectionMatrix()
@@ -776,7 +821,8 @@ if (uMarkOn > 0.5 && abs(uMarkSlot - uSlotId) < 0.5) {
   }
 
   private updateMarkerVisibility(): void {
-    const show3d = this.markersVisible && this.markerMode !== '2d'
+    const show3d =
+      this.markersVisible && (this.markerMode !== '2d' || this.uvMarkShaderDisabled)
     this.hoverGroup.visible = show3d && this.hoverHits.length > 0
     this.pinGroup.visible = show3d && this.pinHits.length > 0
   }
@@ -1077,7 +1123,8 @@ if (uMarkOn > 0.5 && abs(uMarkSlot - uSlotId) < 0.5) {
 
   private tick = (): void => {
     this.animId = requestAnimationFrame(this.tick)
-    const dt = this.clock.getDelta()
+    this.timer.update()
+    const dt = this.timer.getDelta()
     if (this.autoRotate) {
       this.meshRoot.rotation.y += dt * 0.4
     }

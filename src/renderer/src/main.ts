@@ -639,6 +639,20 @@ async function selectMesh(
       `${mesh.frameVerts} verts · ${mesh.triangles.length} tris`
     document.getElementById('tagUv')!.textContent = `${mesh.triangles.length} tris`
     updateStatusBar()
+    {
+      const d = viewer.getDiagnostics()
+      const [bw, bh, bd] = d.bbox
+      const [cw, ch] = d.canvas
+      const diag = `Viewer: ${d.groups} grupos, bbox ${bw.toFixed(1)}x${bh.toFixed(1)}x${bd.toFixed(1)}, canvas ${cw}x${ch}`
+      const bad =
+        d.groups === 0 ||
+        cw === 0 ||
+        ch === 0 ||
+        !Number.isFinite(bw) ||
+        !Number.isFinite(bh) ||
+        !Number.isFinite(bd)
+      log(diag, bad ? 'warn' : undefined)
+    }
     log(
       `${mesh.objectName}: verts/frame=${mesh.frameVerts} frames=${mesh.animFrames} tris=${mesh.triangles.length} seqs=${mesh.sequences.length}`,
       'ok'
@@ -789,6 +803,7 @@ texPanel.onDropUnsupported = (fileName) => {
 }
 
 viewer.onFrame = () => updateFrameUi()
+viewer.onShaderFailure = (msg) => log(msg, 'err')
 
 api.onWatcherEvent((ev) => {
   const watched = slotWatchPaths.get(ev.slot)
