@@ -171,6 +171,10 @@ button.ib {
   padding: 0;
 }
 
+button.ib.recording {
+  color: var(--danger);
+}
+
 button:hover,
 select:hover,
 input:hover {

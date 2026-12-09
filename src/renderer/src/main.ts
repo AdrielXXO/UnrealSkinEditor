@@ -119,7 +119,7 @@ app.innerHTML =
         <button id="btnViewMode" type="button" class="ib lg" title="Vista de 3 ángulos (V)">${icon('cols3')}</button>
         <span class="sep"></span>
         <button id="btnScreenshot" type="button" class="ib lg" title="Captura PNG (F9)" disabled>${icon('camera')}</button>
-        <button id="btnTurntable" type="button" class="ib lg" title="GIF girando…" disabled>${icon('turntable')}</button>
+        <button id="btnTurntable" type="button" class="ib lg" title="Grabar GIF (animación)" aria-label="Grabar GIF (animación)" disabled>${icon('gif')}</button>
         <span class="sep"></span>
         <label class="tool-toggle ib" title="Wireframe"><input id="chkWire" type="checkbox" />${icon('wire')}</label>
         <label class="tool-toggle ib" title="Grilla"><input id="chkGrid" type="checkbox" checked />${icon('grid')}</label>
@@ -452,11 +452,12 @@ const btnTurntable = document.getElementById('btnTurntable') as HTMLButtonElemen
 let lastLogMsg = ''
 let lastLogCls = ''
 let gifAbort = false
+let gifRecording = false
 
 function syncExportButtons(): void {
   btnExportPanel.disabled = btnExport.disabled
   btnScreenshot.disabled = btnExport.disabled
-  btnTurntable.disabled = btnExport.disabled
+  btnTurntable.disabled = btnExport.disabled || gifRecording
 }
 
 function setPlayState(playing: boolean): void {
@@ -2396,6 +2397,10 @@ document.getElementById('gifDo')!.addEventListener('click', async () => {
   document.getElementById('btnAutoRot')!.classList.toggle('on', false)
   setPlayState(false)
   try {
+    gifRecording = true
+    btnTurntable.disabled = true
+    btnTurntable.classList.add('recording')
+    btnTurntable.innerHTML = icon('stop')
     const gif = GIFEncoder()
     const delay = Math.round(1000 / fps)
     const rot0 = snap.rotY
@@ -2454,6 +2459,10 @@ document.getElementById('gifDo')!.addEventListener('click', async () => {
     document.getElementById('btnAutoRot')!.classList.toggle('on', viewer.autoRotate)
     doBtn.disabled = false
     gifAbort = false
+    gifRecording = false
+    btnTurntable.classList.remove('recording')
+    btnTurntable.innerHTML = icon('gif')
+    syncExportButtons()
     updateFrameUi()
   }
 })
