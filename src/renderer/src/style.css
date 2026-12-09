@@ -14,7 +14,7 @@
   --accent: #a0ff99;
   --accent-line: #466f52;
   --sel: #23272c;
-  --hover: #202327;
+  --hover: #1f2220;
   --warn: #e0b050;
   --danger: #e5686a;
   --ok: #5bcb7e;
@@ -53,6 +53,7 @@
   --accent-line: #475a71;
   --ctrl: #242424;
   --ctrl-hover: #272b30;
+  --hover: #1f1f22;
   --pkg-head-bg: #242424;
   --pkg-head-fg: #afc2da;
   --mesh-item-fg: #7b7b7b;
@@ -65,6 +66,7 @@
   --accent-line: #716647;
   --ctrl: #242424;
   --ctrl-hover: #302e27;
+  --hover: #22211f;
   --pkg-head-bg: #242424;
   --pkg-head-fg: #dacfaf;
   --mesh-item-fg: #7b7b7b;
@@ -77,6 +79,7 @@
   --accent-line: #476a71;
   --ctrl: #242424;
   --ctrl-hover: #272f30;
+  --hover: #1f2222;
   --pkg-head-bg: #242424;
   --pkg-head-fg: #afd3da;
   --mesh-item-fg: #7b7b7b;
@@ -122,6 +125,8 @@ body {
   font-family: var(--font);
   font-size: var(--fs-body);
   font-weight: 400;
+  user-select: none;
+  -webkit-user-select: none;
   overflow: hidden;
 }
 
@@ -138,6 +143,13 @@ body {
   font-size: var(--fs-body);
   font-weight: 400;
   overflow: hidden;
+}
+
+input,
+textarea,
+.log {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 svg.i {
@@ -762,6 +774,7 @@ label.tool-toggle:hover {
 #packageList {
   flex: 1;
   overflow: auto;
+  scrollbar-width: none;
 }
 
 .pkg {
@@ -783,6 +796,7 @@ label.tool-toggle:hover {
   color: var(--pkg-head-fg);
   font-weight: 500;
   font-size: var(--fs-body);
+  margin: 0px 0px 1px 0px;
 }
 
 .pkg-head::before {
@@ -833,6 +847,7 @@ label.tool-toggle:hover {
   align-items: center;
   gap: 6px;
   font-size: var(--fs-body);
+  margin: 1px 0px;
 }
 
 .mesh-item .i {
@@ -1123,7 +1138,7 @@ label.tool-toggle:hover {
   align-items: center;
   gap: 6px;
   padding: 0 var(--sp-2);
-  background: #0f0f10;
+  background: #242424;
   border: 0;
   border-radius: 0;
   justify-content: flex-start;
