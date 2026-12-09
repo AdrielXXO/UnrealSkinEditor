@@ -409,7 +409,9 @@ label.tool-toggle:hover {
   background: var(--panel);
   border-bottom: 1px solid var(--border);
   height: var(--h-menubar);
-  overflow: hidden;
+  overflow: visible;
+  position: relative;
+  z-index: 45;
 }
 
 .brand {
