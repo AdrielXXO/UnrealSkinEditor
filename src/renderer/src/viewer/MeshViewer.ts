@@ -46,17 +46,6 @@ function contrastRing(hex: string): number {
   return luma < 0.6 ? 0xffffff : 0x000000
 }
 
-function textureImageSize(
-  image: HTMLImageElement | HTMLCanvasElement | ImageBitmap
-): { w: number; h: number } {
-  if (image instanceof HTMLCanvasElement) return { w: image.width, h: image.height }
-  if (typeof ImageBitmap !== 'undefined' && image instanceof ImageBitmap) {
-    return { w: image.width, h: image.height }
-  }
-  const img = image as HTMLImageElement
-  return { w: img.naturalWidth || img.width, h: img.naturalHeight || img.height }
-}
-
 interface GroupBuild {
   key: MaterialModeKey
   textureIndex: number
@@ -129,6 +118,7 @@ export class MeshViewer {
     flagNames: string[]
   }> = []
   private textures = new Map<number, THREE.Texture>()
+  private originals = new Map<number, THREE.Texture>()
   private placeholderTex: THREE.Texture
   private placeholderCanvas: HTMLCanvasElement
   private meshDefaultColor = '#a0a0a0'
@@ -439,12 +429,38 @@ export class MeshViewer {
     material.customProgramCacheKey = () => 'uvmark2'
   }
 
+  private mapForSlot(textureIndex: number): THREE.Texture {
+    // usuario > original > placeholder (el parche del marcador necesita map: vMapUv solo existe con USE_MAP)
+    return (
+      this.textures.get(textureIndex) ??
+      this.originals.get(textureIndex) ??
+      this.placeholderTex
+    )
+  }
+
+  private materialColorForSlot(textureIndex: number): number {
+    return this.textures.has(textureIndex) ? 0xcccccc : 0xffffff
+  }
+
+  private applySlotMap(slot: number): void {
+    const map = this.mapForSlot(slot)
+    const color = this.materialColorForSlot(slot)
+    const img = map.image as { width?: number; height?: number; naturalWidth?: number; naturalHeight?: number } | undefined
+    const w = img?.naturalWidth || img?.width || 256
+    const h = img?.naturalHeight || img?.height || 256
+    this.slotUniforms(slot).uTexSize.value.set(w, h)
+    for (const g of this.groups) {
+      if (g.textureIndex !== slot) continue
+      g.material.map = map
+      g.material.color.setHex(color)
+      g.material.needsUpdate = true
+    }
+  }
+
   private createMaterial(flags: Set<string>, textureIndex: number): THREE.Material {
-    const hasUserTex = this.textures.has(textureIndex)
-    // El parche del marcador necesita map: vMapUv solo existe con USE_MAP.
-    const map = this.textures.get(textureIndex) ?? this.placeholderTex
+    const map = this.mapForSlot(textureIndex)
     const common = {
-      color: hasUserTex ? 0xcccccc : 0xffffff,
+      color: this.materialColorForSlot(textureIndex),
       map,
       wireframe: this.wireframe,
       side: flags.has('TwoSided') ? THREE.DoubleSide : THREE.FrontSide,
@@ -470,11 +486,13 @@ export class MeshViewer {
 
   setSoftFilter(v: boolean): void {
     this.softFilter = v
-    for (const tex of this.textures.values()) {
+    const apply = (tex: THREE.Texture): void => {
       tex.magFilter = v ? THREE.LinearFilter : THREE.NearestFilter
       tex.minFilter = v ? THREE.LinearMipmapLinearFilter : THREE.NearestFilter
       tex.needsUpdate = true
     }
+    for (const tex of this.textures.values()) apply(tex)
+    for (const tex of this.originals.values()) apply(tex)
   }
 
   setDrawScale(s: number): void {
@@ -485,9 +503,9 @@ export class MeshViewer {
     }
   }
 
-  setSlotTexture(slot: number, image: HTMLImageElement | HTMLCanvasElement | ImageBitmap): void {
-    const old = this.textures.get(slot)
-    old?.dispose()
+  private makeTexFromImage(
+    image: HTMLImageElement | HTMLCanvasElement | ImageBitmap
+  ): THREE.Texture {
     const tex = new THREE.Texture(image as HTMLImageElement)
     tex.colorSpace = THREE.SRGBColorSpace
     tex.flipY = false
@@ -497,48 +515,61 @@ export class MeshViewer {
     tex.minFilter = this.softFilter ? THREE.LinearMipmapLinearFilter : THREE.NearestFilter
     tex.generateMipmaps = true
     tex.needsUpdate = true
-    this.textures.set(slot, tex)
-    const size = textureImageSize(image)
-    this.slotUniforms(slot).uTexSize.value.set(size.w || 256, size.h || 256)
-    for (const g of this.groups) {
-      if (g.textureIndex === slot) {
-        g.material.map = tex
-        g.material.color.setHex(0xcccccc)
-        g.material.needsUpdate = true
-      }
-    }
+    return tex
+  }
+
+  setSlotTexture(slot: number, image: HTMLImageElement | HTMLCanvasElement | ImageBitmap): void {
+    const old = this.textures.get(slot)
+    old?.dispose()
+    this.textures.set(slot, this.makeTexFromImage(image))
+    this.applySlotMap(slot)
+  }
+
+  setSlotOriginalTexture(
+    slot: number,
+    image: HTMLImageElement | HTMLCanvasElement | ImageBitmap
+  ): void {
+    const old = this.originals.get(slot)
+    old?.dispose()
+    this.originals.set(slot, this.makeTexFromImage(image))
+    if (!this.textures.has(slot)) this.applySlotMap(slot)
   }
 
   clearSlotTexture(slot: number): void {
     const old = this.textures.get(slot)
     old?.dispose()
     this.textures.delete(slot)
-    this.slotUniforms(slot).uTexSize.value.set(256, 256)
-    for (const g of this.groups) {
-      if (g.textureIndex === slot) {
-        g.material.map = this.placeholderTex
-        g.material.color.setHex(0xffffff)
-        g.material.needsUpdate = true
-      }
-    }
+    this.applySlotMap(slot)
   }
 
   clearSlotTextures(): void {
     for (const tex of this.textures.values()) tex.dispose()
     this.textures.clear()
-    for (const u of this.slotUniformCache.values()) {
-      u.uTexSize.value.set(256, 256)
-    }
     this.resetMarkUniforms()
-    for (const g of this.groups) {
-      g.material.map = this.placeholderTex
-      g.material.color.setHex(0xffffff)
-      g.material.needsUpdate = true
+    const slots = new Set<number>([
+      ...this.originals.keys(),
+      ...this.groups.map((g) => g.textureIndex)
+    ])
+    if (slots.size === 0) {
+      for (const u of this.slotUniformCache.values()) u.uTexSize.value.set(256, 256)
+      for (const g of this.groups) {
+        g.material.map = this.placeholderTex
+        g.material.color.setHex(0xffffff)
+        g.material.needsUpdate = true
+      }
+      return
     }
+    for (const slot of slots) this.applySlotMap(slot)
+  }
+
+  private clearOriginals(): void {
+    for (const tex of this.originals.values()) tex.dispose()
+    this.originals.clear()
   }
 
   setMesh(data: MeshData): void {
     this.clearSlotTextures()
+    this.clearOriginals()
     this.clearMesh()
     this.clearUvMarkers()
     this.uvIndexCache.clear()
@@ -727,6 +758,8 @@ export class MeshViewer {
   dispose(): void {
     cancelAnimationFrame(this.animId)
     this.unbindInput()
+    this.clearSlotTextures()
+    this.clearOriginals()
     this.clearMesh()
     this.clearUvMarkers()
     this.disposeMarkers()

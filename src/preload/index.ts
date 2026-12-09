@@ -14,10 +14,12 @@ export interface SkinEditorApi {
   chooseExportDir: () => Promise<string | null>
   chooseTexture: () => Promise<string | null>
   saveUvTemplatePath: (defaultName: string) => Promise<string | null>
+  savePngPath: (defaultName: string) => Promise<string | null>
   readFile: (filePath: string) => Promise<ArrayBuffer>
   writeFile: (filePath: string, data: ArrayBuffer) => Promise<void>
   writeTempPng: (name: string, data: ArrayBuffer) => Promise<string>
   readPackage: (packagePath: string) => Promise<ArrayBuffer>
+  findPackage: (name: string) => Promise<string | null>
   scanSystemPackages: () => Promise<PackageScanResult[]>
   onScanProgress: (
     cb: (p: { done: number; total: number; current: string }) => void
@@ -40,10 +42,12 @@ const api: SkinEditorApi = {
   chooseTexture: () => ipcRenderer.invoke('dialog:chooseTexture'),
   saveUvTemplatePath: (defaultName) =>
     ipcRenderer.invoke('dialog:saveUvTemplate', defaultName),
+  savePngPath: (defaultName) => ipcRenderer.invoke('dialog:savePng', defaultName),
   readFile: (filePath) => ipcRenderer.invoke('fs:readFile', filePath),
   writeFile: (filePath, data) => ipcRenderer.invoke('fs:writeFile', filePath, data),
   writeTempPng: (name, data) => ipcRenderer.invoke('fs:writeTempPng', name, data),
   readPackage: (packagePath) => ipcRenderer.invoke('fs:readPackage', packagePath),
+  findPackage: (name) => ipcRenderer.invoke('fs:findPackage', name),
   scanSystemPackages: () => ipcRenderer.invoke('packages:scanSystem'),
   onScanProgress: (cb) => {
     const handler = (

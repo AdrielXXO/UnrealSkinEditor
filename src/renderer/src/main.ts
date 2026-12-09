@@ -4,7 +4,8 @@ import '@fontsource/inter/latin-600.css'
 import './style.css'
 import type { LightingMode, MeshData, PackageScanResult, UiTheme } from '@shared/types'
 import { packageStartsWithMesh, prettyDesc, resolvePlayerMeshInfo, sanitizeSkinName } from '@shared/names'
-import { loadMeshFromPackageBuffer, summarizePackageMeshes } from './reader/convertMesh'
+import { loadMeshFromPackageBuffer, summarizePackageMeshes, UnrealPackageReader } from './reader/convertMesh'
+import { resolveSlotTextures } from './reader/resolveTextures'
 import { MeshViewer } from './viewer/MeshViewer'
 import { TexturePanel, isPowerOfTwo } from './texture-panel/TexturePanel'
 import { ICON_SPRITE, icon } from './icons'
@@ -144,6 +145,10 @@ app.innerHTML =
       <button type="button" class="sec-head" aria-expanded="true">${icon('chev')} Texturas por slot <span class="tag" id="tagTex">0 slots</span></button>
       <div class="sec-body">
         <button id="btnLoadTexture" type="button" class="primary full">${icon('img')} Cargar textura…</button>
+        <div class="fr-inline" style="gap:6px;flex-wrap:wrap">
+          <button id="btnExportOriginal" type="button" disabled title="Exportar textura original del paquete">Exportar original…</button>
+          <button id="btnUseOriginalAsBase" type="button" disabled title="Guardar original y usarla como textura editable">Usar como base…</button>
+        </div>
         <div id="slotList" class="slot-list"></div>
         <div class="fr">
           <span>Color sin textura</span>
@@ -168,6 +173,11 @@ app.innerHTML =
             <option value="512">512</option>
             <option value="1024" selected>1024</option>
             <option value="2048">2048</option>
+          </select>
+          <select id="uvTemplateBg" title="Fondo de la plantilla">
+            <option value="none">Sin fondo</option>
+            <option value="original" selected>Skin original</option>
+            <option value="user">Mi textura</option>
           </select>
           <button id="btnUvExport" type="button" title="Plantilla UV">Plantilla UV</button>
         </div>
@@ -462,6 +472,9 @@ texPanel.onUvPin = (uv) => viewer.setUvMarker('pin', texPanel.selectedSlot, uv)
 texPanel.onSlotChange = () => {
   viewer.setUvMarker('hover', texPanel.selectedSlot, null)
   viewer.setUvMarker('pin', texPanel.selectedSlot, null)
+  syncOriginalButtons()
+  refreshUvTemplateBgOptions()
+  updateStatusBar()
 }
 
 function meshKey(packagePath: string, objectName: string): string {
@@ -690,6 +703,25 @@ async function selectMesh(
     if (mesh.geometrySource.note) {
       log(`AVISO geometría: ${mesh.geometrySource.note}`, 'warn')
     }
+    const gen = meshGeneration
+    void resolveSlotTextures(mesh, packagePath, {
+      loadReader: async (p) => {
+        const b = await getPackageBuffer(p)
+        return UnrealPackageReader.load(b)
+      },
+      findPackage: (name) => api.findPackage(name),
+      log: (msg, cls) => log(msg, cls)
+    }).then((originals) => {
+      if (gen !== meshGeneration) return
+      for (const [slot, tex] of originals) {
+        viewer.setSlotOriginalTexture(slot, tex.canvas)
+        texPanel.setSlotOriginal(slot, tex.canvas, {
+          name: tex.name,
+          format: tex.format
+        })
+      }
+      refreshSlotsUi()
+    })
   } catch (err) {
     log(err instanceof Error ? err.message : String(err), 'err')
   }
@@ -736,9 +768,17 @@ function refreshSlotsUi(): void {
     if (slot.pngPath && slot.image) ready++
     const el = document.createElement('div')
     el.className = 'slot-item' + (slot.index === texPanel.selectedSlot ? ' active' : '')
-    const size = slot.width > 0 ? `${slot.width}×${slot.height}` : 'sin textura'
-    const dotCls = slot.error ? 'err' : slot.pngPath ? 'ok' : ''
-    const path = slot.pngPath ?? 'Arrastrá o cargá una textura'
+    const size =
+      slot.width > 0
+        ? `${slot.width}×${slot.height}`
+        : slot.original
+          ? `${slot.original.width}×${slot.original.height}`
+          : 'sin textura'
+    const dotCls = slot.error ? 'err' : slot.pngPath || slot.original ? 'ok' : ''
+    let path = slot.pngPath ?? 'Arrastrá o cargá una textura'
+    if (!slot.pngPath && slot.original) {
+      path = `Original: ${slot.original.name} · ${slot.original.format} ${slot.original.width}×${slot.original.height}`
+    }
     el.innerHTML = `<span class="slot-dot ${dotCls}"></span><div class="slot-main"><div class="slot-line1">Slot ${slot.index} · ${escapeHtml(slot.defaultName ?? '(sin textura)')} · ${size}</div><div class="slot-line2">${escapeHtml(path)}${slot.error ? ` · ${escapeHtml(slot.error)}` : ''}</div></div><span class="slot-time">${slot.lastReload ? escapeHtml(slot.lastReload) : ''}</span>`
     el.addEventListener('click', () => {
       texPanel.selectSlot(slot.index)
@@ -762,8 +802,39 @@ function refreshSlotsUi(): void {
   document.getElementById('tagExport')!.textContent = `${ready} / ${slots.length} slots listos`
   document.getElementById('exportSummary')!.textContent =
     `${ready} de ${slots.length} slots con textura`
+  syncOriginalButtons()
+  refreshUvTemplateBgOptions()
   updateFrameUi()
   updateStatusBar()
+}
+
+function syncOriginalButtons(): void {
+  const has = texPanel.hasOriginal()
+  ;(document.getElementById('btnExportOriginal') as HTMLButtonElement).disabled = !has
+  ;(document.getElementById('btnUseOriginalAsBase') as HTMLButtonElement).disabled = !has
+}
+
+function refreshUvTemplateBgOptions(): void {
+  const sel = document.getElementById('uvTemplateBg') as HTMLSelectElement
+  const slot = texPanel.getSlots().find((s) => s.index === texPanel.selectedSlot)
+  const optOriginal = sel.querySelector('option[value="original"]') as HTMLOptionElement
+  const optUser = sel.querySelector('option[value="user"]') as HTMLOptionElement
+  optOriginal.disabled = !slot?.original
+  optUser.disabled = !slot?.image
+  if (sel.value === 'original' && optOriginal.disabled) sel.value = slot?.image ? 'user' : 'none'
+  if (sel.value === 'user' && optUser.disabled) sel.value = slot?.original ? 'original' : 'none'
+}
+
+async function exportOriginalPng(thenLoad: boolean): Promise<void> {
+  const slot = texPanel.getSlots().find((s) => s.index === texPanel.selectedSlot)
+  if (!slot?.original) return
+  const defaultName = `${slot.original.name || `slot${slot.index}`}.png`
+  const path = await api.savePngPath(defaultName)
+  if (!path) return
+  const buf = await texPanel.imageToPngBuffer(slot.original.image)
+  await api.writeFile(path, buf)
+  log(`Original exportada: ${path}`, 'ok')
+  if (thenLoad) await loadTextureForSlot(slot.index, path)
 }
 
 function checkMaskedAlpha(warns: string[]): void {
@@ -1058,6 +1129,12 @@ document.getElementById('btnLoadTexture')!.addEventListener('click', async () =>
   const p = await api.chooseTexture()
   if (p) await loadTextureForSlot(texPanel.selectedSlot, p)
 })
+document.getElementById('btnExportOriginal')!.addEventListener('click', () => {
+  void exportOriginalPng(false)
+})
+document.getElementById('btnUseOriginalAsBase')!.addEventListener('click', () => {
+  void exportOriginalPng(true)
+})
 document.getElementById('chkUv')!.addEventListener('change', (e) => {
   texPanel.showUv = (e.target as HTMLInputElement).checked
   texPanel.draw()
@@ -1077,8 +1154,28 @@ document.getElementById('uvOpacity')!.addEventListener('input', (e) => {
 document.getElementById('btnUvExport')!.addEventListener('click', async () => {
   try {
     const size = Number((document.getElementById('uvSize') as HTMLSelectElement).value)
-    const blob = await texPanel.exportUvTemplate(size)
-    const path = await api.saveUvTemplatePath(`uv_slot${texPanel.selectedSlot}_${size}.png`)
+    refreshUvTemplateBgOptions()
+    const bgMode = (document.getElementById('uvTemplateBg') as HTMLSelectElement).value
+    const slot = texPanel.getSlots().find((s) => s.index === texPanel.selectedSlot)
+    let background: CanvasImageSource | undefined
+    let bgWidth: number | undefined
+    let bgHeight: number | undefined
+    let bgSuffix = ''
+    if (bgMode === 'user' && slot?.image) {
+      background = slot.image
+      bgWidth = slot.width || undefined
+      bgHeight = slot.height || undefined
+      bgSuffix = '_bg'
+    } else if (bgMode === 'original' && slot?.original) {
+      background = slot.original.image
+      bgWidth = slot.original.width
+      bgHeight = slot.original.height
+      bgSuffix = '_bg'
+    }
+    const blob = await texPanel.exportUvTemplate(size, { background, bgWidth, bgHeight })
+    const path = await api.saveUvTemplatePath(
+      `uv_slot${texPanel.selectedSlot}_${size}${bgSuffix}.png`
+    )
     if (!path) return
     const buf = await blob.arrayBuffer()
     await api.writeFile(path, buf)

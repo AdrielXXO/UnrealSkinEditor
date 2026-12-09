@@ -102,6 +102,36 @@ function registerIpc(): void {
     return res.filePath
   })
 
+  ipcMain.handle('dialog:savePng', async (_e, defaultName: string) => {
+    const res = await dialog.showSaveDialog(mainWindow!, {
+      title: 'Exportar PNG',
+      defaultPath: path.join(app.getPath('desktop'), defaultName),
+      filters: [{ name: 'PNG', extensions: ['png'] }]
+    })
+    if (res.canceled || !res.filePath) return null
+    assertOutsideGameDir(res.filePath, config.gameDir)
+    return res.filePath
+  })
+
+  ipcMain.handle('fs:findPackage', (_e, name: string) => {
+    const base = String(name || '')
+      .replace(/\\/g, '/')
+      .split('/')
+      .pop()!
+      .replace(/\.(u|utx)$/i, '')
+    if (!base) return null
+    const dirs = [path.join(config.gameDir, 'System'), path.join(config.gameDir, 'Textures')]
+    for (const dir of dirs) {
+      if (!fs.existsSync(dir)) continue
+      for (const file of fs.readdirSync(dir)) {
+        if (!/\.(u|utx)$/i.test(file)) continue
+        const stem = file.replace(/\.(u|utx)$/i, '')
+        if (stem.toLowerCase() === base.toLowerCase()) return path.join(dir, file)
+      }
+    }
+    return null
+  })
+
   ipcMain.handle('fs:readFile', async (_e, filePath: string) => {
     const buf = fs.readFileSync(filePath)
     return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)

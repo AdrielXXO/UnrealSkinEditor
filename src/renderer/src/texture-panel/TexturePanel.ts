@@ -4,6 +4,14 @@ import { decodeTga } from './tga'
 
 export type SlotImage = HTMLImageElement | HTMLCanvasElement
 
+export interface SlotOriginal {
+  image: HTMLCanvasElement
+  width: number
+  height: number
+  name: string
+  format: string
+}
+
 export interface SlotState {
   index: number
   defaultName: string | null
@@ -13,6 +21,7 @@ export interface SlotState {
   height: number
   hasAlpha: boolean | null
   image: SlotImage | null
+  original: SlotOriginal | null
   lastReload: string | null
   error: string | null
   sizeChangeWarn: string | null
@@ -140,6 +149,40 @@ export class TexturePanel {
     return [...this.slots.values()].sort((a, b) => a.index - b.index)
   }
 
+  hasOriginal(slot = this.selectedSlot): boolean {
+    return !!this.slots.get(slot)?.original
+  }
+
+  getDisplayImage(slot = this.selectedSlot): SlotImage | null {
+    const s = this.slots.get(slot)
+    if (!s) return null
+    return s.image ?? s.original?.image ?? null
+  }
+
+  setSlotOriginal(
+    slot: number,
+    canvas: HTMLCanvasElement,
+    info: { name: string; format: string }
+  ): void {
+    let state = this.slots.get(slot)
+    if (!state) {
+      state = emptySlot(slot, info.name)
+      this.slots.set(slot, state)
+    }
+    state.original = {
+      image: canvas,
+      width: canvas.width,
+      height: canvas.height,
+      name: info.name,
+      format: info.format
+    }
+    if (!state.image) {
+      state.width = canvas.width
+      state.height = canvas.height
+    }
+    this.draw()
+  }
+
   selectSlot(index: number): void {
     this.selectedSlot = index
     this.clearPin()
@@ -213,13 +256,24 @@ export class TexturePanel {
     return this.mesh.triangles.filter((t) => t.textureIndex === this.selectedSlot)
   }
 
-  exportUvTemplate(size: number): Promise<Blob> {
+  exportUvTemplate(
+    size: number,
+    opts?: { background?: CanvasImageSource; bgWidth?: number; bgHeight?: number }
+  ): Promise<Blob> {
+    const bgW = opts?.bgWidth && opts.bgWidth > 0 ? opts.bgWidth : size
+    const bgH = opts?.bgHeight && opts.bgHeight > 0 ? opts.bgHeight : size
+    const w = size
+    const h = opts?.background ? Math.max(1, Math.round(size * (bgH / bgW))) : size
     const c = document.createElement('canvas')
-    c.width = size
-    c.height = size
+    c.width = w
+    c.height = h
     const ctx = c.getContext('2d')!
-    ctx.clearRect(0, 0, size, size)
-    this.drawUvOverlay(ctx, size, size, 1)
+    ctx.clearRect(0, 0, w, h)
+    if (opts?.background) {
+      ctx.imageSmoothingEnabled = false
+      ctx.drawImage(opts.background, 0, 0, w, h)
+    }
+    this.drawUvOverlay(ctx, w, h, 1)
     return new Promise((resolve, reject) => {
       c.toBlob((b) => (b ? resolve(b) : reject(new Error('toBlob falló'))), 'image/png')
     })
@@ -266,8 +320,7 @@ export class TexturePanel {
   private imageRect(): { x: number; y: number; dw: number; dh: number } {
     const w = this.canvas.clientWidth
     const h = this.canvas.clientHeight
-    const slot = this.slots.get(this.selectedSlot)
-    const img = slot?.image
+    const img = this.getDisplayImage()
     const base = img ? Math.min(w, h) * 0.85 : Math.min(w, h) * 0.7
     const size = img ? imageSize(img) : { width: 256, height: 256 }
     const scale = (base / Math.max(size.width, size.height)) * this.zoom
@@ -296,8 +349,7 @@ export class TexturePanel {
     this.ctx.clearRect(0, 0, w, h)
     this.drawChecker(w, h)
 
-    const slot = this.slots.get(this.selectedSlot)
-    const img = slot?.image
+    const img = this.getDisplayImage()
     const { x, y, dw, dh } = this.imageRect()
     const css = getComputedStyle(document.documentElement)
     const emptyFill = css.getPropertyValue('--uv-empty').trim() || '#23262A'
@@ -483,6 +535,7 @@ function emptySlot(index: number, defaultName: string | null): SlotState {
     height: 0,
     hasAlpha: null,
     image: null,
+    original: null,
     lastReload: null,
     error: null,
     sizeChangeWarn: null
