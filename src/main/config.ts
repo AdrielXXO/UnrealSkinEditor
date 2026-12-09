@@ -92,6 +92,7 @@ export function loadConfig(): AppConfig {
     markerMode: '2d',
     markerRadius: 3,
     viewMode: 'single',
+    recentProjects: [],
     layout: { ...DEFAULT_LAYOUT, sections: { ...DEFAULT_LAYOUT.sections } }
   }
   try {
@@ -110,11 +111,27 @@ export function loadConfig(): AppConfig {
       markerMode: parseMarkerMode(parsed.markerMode),
       markerRadius: parseMarkerRadius(parsed.markerRadius),
       viewMode: parseViewMode(parsed.viewMode),
+      recentProjects: parseRecentProjects(parsed.recentProjects),
       layout: parseLayout(parsed.layout)
     }
   } catch {
     return defaults
   }
+}
+
+function parseRecentProjects(v: unknown): string[] {
+  if (!Array.isArray(v)) return []
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const item of v) {
+    if (typeof item !== 'string' || !item) continue
+    const key = item.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(item)
+    if (out.length >= 8) break
+  }
+  return out
 }
 
 export function saveConfig(config: AppConfig): void {

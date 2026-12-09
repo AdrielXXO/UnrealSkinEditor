@@ -4,6 +4,7 @@ import type {
   ExportSkinRequest,
   ExportSkinResult,
   PackageScanResult,
+  SkinProject,
   WatcherEvent
 } from '@shared/types'
 
@@ -13,11 +14,16 @@ export interface SkinEditorApi {
   chooseGameDir: () => Promise<string | null>
   chooseExportDir: () => Promise<string | null>
   chooseTexture: () => Promise<string | null>
+  chooseOpenProject: () => Promise<string | null>
+  chooseSaveProject: (defaultName?: string) => Promise<string | null>
+  readProject: (filePath: string) => Promise<SkinProject>
+  writeProject: (filePath: string, data: SkinProject) => Promise<void>
   saveUvTemplatePath: (defaultName: string) => Promise<string | null>
   savePngPath: (defaultName: string) => Promise<string | null>
   readFile: (filePath: string) => Promise<ArrayBuffer>
   writeFile: (filePath: string, data: ArrayBuffer) => Promise<void>
   writeTempPng: (name: string, data: ArrayBuffer) => Promise<string>
+  pathExists: (filePath: string) => Promise<boolean>
   readPackage: (packagePath: string) => Promise<ArrayBuffer>
   findPackage: (name: string) => Promise<string | null>
   scanSystemPackages: () => Promise<PackageScanResult[]>
@@ -40,12 +46,17 @@ const api: SkinEditorApi = {
   chooseGameDir: () => ipcRenderer.invoke('dialog:chooseGameDir'),
   chooseExportDir: () => ipcRenderer.invoke('dialog:chooseExportDir'),
   chooseTexture: () => ipcRenderer.invoke('dialog:chooseTexture'),
+  chooseOpenProject: () => ipcRenderer.invoke('project:chooseOpen'),
+  chooseSaveProject: (defaultName) => ipcRenderer.invoke('project:chooseSave', defaultName),
+  readProject: (filePath) => ipcRenderer.invoke('project:read', filePath),
+  writeProject: (filePath, data) => ipcRenderer.invoke('project:write', filePath, data),
   saveUvTemplatePath: (defaultName) =>
     ipcRenderer.invoke('dialog:saveUvTemplate', defaultName),
   savePngPath: (defaultName) => ipcRenderer.invoke('dialog:savePng', defaultName),
   readFile: (filePath) => ipcRenderer.invoke('fs:readFile', filePath),
   writeFile: (filePath, data) => ipcRenderer.invoke('fs:writeFile', filePath, data),
   writeTempPng: (name, data) => ipcRenderer.invoke('fs:writeTempPng', name, data),
+  pathExists: (filePath) => ipcRenderer.invoke('fs:exists', filePath),
   readPackage: (packagePath) => ipcRenderer.invoke('fs:readPackage', packagePath),
   findPackage: (name) => ipcRenderer.invoke('fs:findPackage', name),
   scanSystemPackages: () => ipcRenderer.invoke('packages:scanSystem'),

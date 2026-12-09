@@ -39,6 +39,39 @@ export interface LayoutConfig {
 
 export type ViewMode = 'single' | 'triple'
 
+export interface SkinProjectView {
+  lightingMode: LightingMode
+  texFilter: 'soft' | 'pixel'
+  drawScale: number
+  bgColor: string
+  sequence: string
+  speed: number
+  loop: boolean
+  viewMode: ViewMode
+  markerMode: MarkerMode
+  markerRadius: number
+  markerColor: string
+  meshDefaultColor: string
+}
+
+export interface SkinProjectExport {
+  skinType: 'player' | 'monster'
+  skinName: string
+  description: string
+  packageName: string
+}
+
+export interface SkinProject {
+  version: 1
+  app: 'UnrealSkinEditor'
+  packagePath: string
+  meshName: string
+  className: string
+  slots: Array<{ index: number; path: string }>
+  view: SkinProjectView
+  export: SkinProjectExport
+}
+
 export interface AppConfig {
   gameDir: string
   lastExportDir: string | null
@@ -49,6 +82,7 @@ export interface AppConfig {
   markerMode: MarkerMode
   markerRadius: number
   viewMode: ViewMode
+  recentProjects: string[]
   layout: LayoutConfig
 }
 

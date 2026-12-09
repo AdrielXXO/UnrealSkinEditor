@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { AppConfig, ExportSkinRequest } from '@shared/types'
+import type { AppConfig, ExportSkinRequest, SkinProject } from '@shared/types'
 import { assertOutsideGameDir } from './assertOutsideGameDir'
 import { loadConfig, saveConfig } from './config'
 import { exportSkinPackage } from './exportSkin'
@@ -112,6 +112,52 @@ function registerIpc(): void {
     assertOutsideGameDir(res.filePath, config.gameDir)
     return res.filePath
   })
+
+  ipcMain.handle('project:chooseOpen', async () => {
+    const res = await dialog.showOpenDialog(mainWindow!, {
+      title: 'Abrir proyecto',
+      defaultPath: app.getPath('documents'),
+      filters: [{ name: 'Proyecto UnrealSkinEditor', extensions: ['usproj'] }],
+      properties: ['openFile']
+    })
+    if (res.canceled || !res.filePaths[0]) return null
+    return res.filePaths[0]
+  })
+
+  ipcMain.handle('project:chooseSave', async (_e, defaultName?: string) => {
+    const base =
+      typeof defaultName === 'string' && defaultName.trim()
+        ? defaultName.trim()
+        : 'skin.usproj'
+    const withExt = /\.usproj$/i.test(base) ? base : `${base}.usproj`
+    const res = await dialog.showSaveDialog(mainWindow!, {
+      title: 'Guardar proyecto',
+      defaultPath: path.join(app.getPath('documents'), withExt),
+      filters: [{ name: 'Proyecto UnrealSkinEditor', extensions: ['usproj'] }]
+    })
+    if (res.canceled || !res.filePath) return null
+    return /\.usproj$/i.test(res.filePath) ? res.filePath : `${res.filePath}.usproj`
+  })
+
+  ipcMain.handle('project:read', async (_e, filePath: string) => {
+    const raw = fs.readFileSync(filePath, 'utf8')
+    const data = JSON.parse(raw) as SkinProject
+    if (!data || data.version !== 1 || data.app !== 'UnrealSkinEditor') {
+      throw new Error('Proyecto inválido o versión no soportada')
+    }
+    return data
+  })
+
+  ipcMain.handle('project:write', async (_e, filePath: string, data: SkinProject) => {
+    assertOutsideGameDir(filePath, config.gameDir)
+    if (!data || data.version !== 1 || data.app !== 'UnrealSkinEditor') {
+      throw new Error('Datos de proyecto inválidos')
+    }
+    fs.mkdirSync(path.dirname(filePath), { recursive: true })
+    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8')
+  })
+
+  ipcMain.handle('fs:exists', async (_e, filePath: string) => fs.existsSync(filePath))
 
   ipcMain.handle('fs:findPackage', (_e, name: string) => {
     const base = String(name || '')

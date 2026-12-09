@@ -2,7 +2,15 @@ import '@fontsource/inter/latin-400.css'
 import '@fontsource/inter/latin-500.css'
 import '@fontsource/inter/latin-600.css'
 import './style.css'
-import type { LightingMode, MeshData, PackageScanResult, UiTheme } from '@shared/types'
+import type {
+  LightingMode,
+  MeshData,
+  PackageScanResult,
+  SkinProject,
+  SkinProjectExport,
+  UiTheme,
+  ViewMode
+} from '@shared/types'
 import { packageStartsWithMesh, prettyDesc, resolvePlayerMeshInfo, sanitizeSkinName } from '@shared/names'
 import { loadMeshFromPackageBuffer, summarizePackageMeshes, UnrealPackageReader } from './reader/convertMesh'
 import { resolveSlotTextures } from './reader/resolveTextures'
@@ -13,6 +21,7 @@ import { hasModifier, isTypingTarget } from './keyboard'
 import { ICON_SPRITE, icon } from './icons'
 import { applyLayout, initLayout } from './layout'
 import { bindFileDropZone } from './fileDrop'
+import { runExportChecks, type ExportCheck } from './export/checks'
 
 const api = window.skinEditor
 const app = document.getElementById('app')!
@@ -25,7 +34,15 @@ app.innerHTML =
     <div class="brand"><span class="brand-mark"></span>UnrealSkinEditor</div>
     <div class="menu">
       <button type="button" class="menu-btn" aria-haspopup="true">Archivo</button>
-      <div class="menu-panel" role="menu">
+      <div class="menu-panel" role="menu" id="fileMenuPanel">
+        <button type="button" class="menu-item" role="menuitem" id="menuOpenProject" title="Abrir proyecto (.usproj)">Abrir proyecto… (Ctrl+O)</button>
+        <button type="button" class="menu-item" role="menuitem" id="menuSaveProject" title="Guarda mesh, texturas y vista. No incluye capas de pintura ni originales ocultas.">Guardar proyecto (Ctrl+S)</button>
+        <button type="button" class="menu-item" role="menuitem" id="menuSaveProjectAs" title="Guarda mesh, texturas y vista. No incluye capas de pintura ni originales ocultas.">Guardar como… (Ctrl+Shift+S)</button>
+        <div class="menu-sep"></div>
+        <div class="menu-label">Recientes</div>
+        <div id="recentProjectsMenu"></div>
+        <button type="button" class="menu-item" role="menuitem" id="menuClearRecent">Limpiar recientes</button>
+        <div class="menu-sep"></div>
         <button type="button" class="menu-item" role="menuitem" data-proxy="btnGameDir">Carpeta del juego…</button>
         <button type="button" class="menu-item" role="menuitem" data-proxy="btnScan">Escanear System</button>
         <button type="button" class="menu-item" role="menuitem" data-proxy="btnExport">Exportar skin…</button>
@@ -326,6 +343,7 @@ app.innerHTML =
       <textarea id="exUbsText" rows="3" readonly></textarea>
       <button id="exCopyUbs" type="button">Copiar</button>
     </div>
+    <div id="exChecks" class="checklist"></div>
     <div id="exError" class="err"></div>
     <div class="row">
       <button id="exCancel" type="button">Cancelar</button>
@@ -400,6 +418,7 @@ async function toggleViewMode(): Promise<void> {
   syncViewModeUi()
   if (next === 'triple') setCompareActive(false)
   syncCompareButton()
+  markProjectDirty()
   await api.setConfig({ viewMode: next })
 }
 
@@ -737,6 +756,111 @@ document.getElementById('btnExportPanel')!.addEventListener('click', () => {
   document.getElementById('btnExport')!.click()
 })
 
+document.getElementById('menuOpenProject')!.addEventListener('click', () => {
+  void openProjectDialog()
+})
+document.getElementById('menuSaveProject')!.addEventListener('click', () => {
+  void saveProject(false)
+})
+document.getElementById('menuSaveProjectAs')!.addEventListener('click', () => {
+  void saveProject(true)
+})
+document.getElementById('menuClearRecent')!.addEventListener('click', () => {
+  recentProjects = []
+  void api.setConfig({ recentProjects: [] }).then(() => renderRecentProjectsMenu())
+})
+
+async function gatherExportCheckContext(): Promise<Parameters<typeof runExportChecks>[0] | null> {
+  if (!currentMesh) return null
+  const cfg = await api.getConfig()
+  const skinType =
+    ((document.getElementById('exType') as HTMLSelectElement | null)?.value as
+      | 'player'
+      | 'monster'
+      | undefined) ?? savedExport.skinType
+  const skinNameRaw =
+    (document.getElementById('exName') as HTMLInputElement | null)?.value ?? savedExport.skinName
+  const packageName =
+    (document.getElementById('exPackage') as HTMLInputElement | null)?.value.trim() ??
+    savedExport.packageName
+  const outputDir =
+    (document.getElementById('exOut') as HTMLInputElement | null)?.value ??
+    cfg.lastExportDir ??
+    ''
+  const includePaint = (document.getElementById('chkPaintInExport') as HTMLInputElement).checked
+  const paintSlots: number[] = []
+  const slots = []
+  for (const s of texPanel.getSlots()) {
+    const path = s.pngPath
+    const fileExists = path ? await api.pathExists(path) : false
+    slots.push({ ...s, fileExists })
+    if (includePaint && paintLayers.hasContent(s.index)) paintSlots.push(s.index)
+  }
+  return {
+    slots,
+    meshName: currentMesh.objectName,
+    polyFlagNames: currentMesh.polyFlagNames,
+    skinType,
+    skinNameRaw,
+    packageName,
+    outputDir,
+    gameDir: cfg.gameDir,
+    paintIncluded: includePaint,
+    paintSlots
+  }
+}
+
+function renderExportChecks(checks: ExportCheck[]): void {
+  lastExportChecks = checks
+  const box = document.getElementById('exChecks')
+  if (!box) return
+  box.innerHTML = ''
+  for (const c of checks) {
+    const row = document.createElement('div')
+    row.className = `check-row level-${c.level}`
+    row.innerHTML = `<span class="check-dot"></span><span class="check-msg">${escapeHtml(c.message)}</span>`
+    box.appendChild(row)
+  }
+  const hasError = checks.some((c) => c.level === 'error')
+  ;(document.getElementById('exDo') as HTMLButtonElement).disabled = hasError
+}
+
+async function refreshExportChecks(): Promise<void> {
+  const ctx = await gatherExportCheckContext()
+  if (!ctx) {
+    renderExportChecks([])
+    return
+  }
+  renderExportChecks(runExportChecks(ctx))
+}
+
+async function updateExportSummary(ready: number, total: number): Promise<void> {
+  const el = document.getElementById('exportSummary')
+  if (!el) return
+  const ctx = await gatherExportCheckContext()
+  if (!ctx) {
+    el.textContent = `${ready} de ${total} slots con textura`
+    return
+  }
+  const checks = runExportChecks(ctx)
+  lastExportChecks = checks
+  const warns = checks.filter((c) => c.level === 'warn').length
+  const errors = checks.filter((c) => c.level === 'error').length
+  el.textContent = `${ready} de ${total} slots con textura · ${warns} avisos · ${errors} errores`
+}
+
+function syncSavedExportFromForm(): void {
+  savedExport = {
+    skinType: (document.getElementById('exType') as HTMLSelectElement).value as
+      | 'player'
+      | 'monster',
+    skinName: (document.getElementById('exName') as HTMLInputElement).value,
+    description: (document.getElementById('exDesc') as HTMLInputElement).value,
+    packageName: (document.getElementById('exPackage') as HTMLInputElement).value.trim()
+  }
+  markProjectDirty()
+}
+
 function applyTheme(theme: UiTheme, updateBg = true): void {
   document.documentElement.dataset.theme = theme
   const defaults = themeDefaults(theme)
@@ -758,6 +882,257 @@ const openPackages = new Set<string>()
 const packageBuffers = new Map<string, ArrayBuffer>()
 const slotWatchPaths = new Map<number, string>()
 const slotLoadTokens = new Map<number, number>()
+let currentProjectPath: string | null = null
+let projectDirty = false
+let suppressProjectDirty = false
+let recentProjects: string[] = []
+let savedExport: SkinProjectExport = {
+  skinType: 'player',
+  skinName: 'NuevaSkin',
+  description: '',
+  packageName: ''
+}
+let lastExportChecks: ExportCheck[] = []
+
+function fileBasename(p: string): string {
+  return p.replace(/^.*[/\\]/, '') || p
+}
+
+function markProjectDirty(): void {
+  if (suppressProjectDirty) return
+  if (!projectDirty) {
+    projectDirty = true
+    updateWindowTitle()
+  }
+}
+
+function updateWindowTitle(): void {
+  const name = currentProjectPath ? fileBasename(currentProjectPath) : 'sin título'
+  document.title = `UnrealSkinEditor — ${name}${projectDirty ? '*' : ''}`
+}
+
+function setProjectClean(path: string | null): void {
+  currentProjectPath = path
+  projectDirty = false
+  updateWindowTitle()
+}
+
+async function pushRecentProject(filePath: string): Promise<void> {
+  const next = [filePath, ...recentProjects.filter((p) => p.toLowerCase() !== filePath.toLowerCase())]
+  recentProjects = next.slice(0, 8)
+  await api.setConfig({ recentProjects })
+  void renderRecentProjectsMenu()
+}
+
+async function renderRecentProjectsMenu(): Promise<void> {
+  const box = document.getElementById('recentProjectsMenu')
+  if (!box) return
+  box.innerHTML = ''
+  if (recentProjects.length === 0) {
+    const empty = document.createElement('div')
+    empty.className = 'menu-item disabled'
+    empty.textContent = '(vacío)'
+    box.appendChild(empty)
+    return
+  }
+  for (const p of recentProjects) {
+    const exists = await api.pathExists(p)
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'menu-item' + (exists ? '' : ' disabled')
+    btn.setAttribute('role', 'menuitem')
+    btn.title = p
+    btn.textContent = exists ? fileBasename(p) : `${fileBasename(p)} (no encontrado)`
+    btn.disabled = !exists
+    if (exists) {
+      btn.addEventListener('click', () => {
+        void openProjectFromPath(p)
+      })
+    }
+    box.appendChild(btn)
+  }
+}
+
+function collectSkinProject(): SkinProject | null {
+  if (!currentMesh || !currentPackagePath) return null
+  const slots: Array<{ index: number; path: string }> = []
+  for (const s of texPanel.getSlots()) {
+    const path = slotWatchPaths.get(s.index) ?? s.pngPath
+    if (path) slots.push({ index: s.index, path })
+  }
+  const seqSel = document.getElementById('seqSelect') as HTMLSelectElement
+  const seqIdx = Number(seqSel.value)
+  const sequence =
+    currentMesh.sequences[seqIdx]?.name ??
+    (seqSel.selectedOptions[0]?.textContent?.split('  [')[0] ?? '')
+  return {
+    version: 1,
+    app: 'UnrealSkinEditor',
+    packagePath: currentPackagePath,
+    meshName: currentMesh.objectName,
+    className: currentMesh.className,
+    slots,
+    view: {
+      lightingMode: (document.getElementById('lightMode') as HTMLSelectElement).value as LightingMode,
+      texFilter:
+        (document.getElementById('texFilter') as HTMLSelectElement).value === 'pixel'
+          ? 'pixel'
+          : 'soft',
+      drawScale: Number((document.getElementById('drawScale') as HTMLInputElement).value) || 1,
+      bgColor: (document.getElementById('bgColor') as HTMLInputElement).value,
+      sequence,
+      speed: Number((document.getElementById('speed') as HTMLInputElement).value) || 1,
+      loop: (document.getElementById('chkLoop') as HTMLInputElement).checked,
+      viewMode: viewer.getViewMode(),
+      markerMode: (document.getElementById('markerMode') as HTMLSelectElement).value as
+        | '2d'
+        | '3d'
+        | 'both',
+      markerRadius: Number((document.getElementById('markerRadius') as HTMLInputElement).value) || 3,
+      markerColor: (document.getElementById('markerColor') as HTMLInputElement).value,
+      meshDefaultColor: (document.getElementById('meshDefaultColor') as HTMLInputElement).value
+    },
+    export: { ...savedExport }
+  }
+}
+
+function applyProjectView(view: SkinProject['view']): void {
+  const lightSel = document.getElementById('lightMode') as HTMLSelectElement
+  lightSel.value = view.lightingMode
+  viewer.setLightingMode(view.lightingMode)
+  void api.setConfig({ lightingMode: view.lightingMode })
+
+  const filterSel = document.getElementById('texFilter') as HTMLSelectElement
+  filterSel.value = view.texFilter
+  applyTexFilterFromUi()
+
+  const draw = document.getElementById('drawScale') as HTMLInputElement
+  draw.value = String(view.drawScale)
+  viewer.setDrawScale(view.drawScale)
+
+  userPickedBackground = true
+  const bg = document.getElementById('bgColor') as HTMLInputElement
+  bg.value = view.bgColor
+  viewer.setBackground(view.bgColor)
+
+  const seqSel = document.getElementById('seqSelect') as HTMLSelectElement
+  const seqIdx = currentMesh
+    ? currentMesh.sequences.findIndex((s) => s.name === view.sequence)
+    : -1
+  if (seqIdx >= 0) {
+    seqSel.value = String(seqIdx)
+    viewer.setSequence(seqIdx)
+  }
+
+  const speed = document.getElementById('speed') as HTMLInputElement
+  speed.value = String(view.speed)
+  viewer.speed = view.speed
+  document.getElementById('speedVal')!.textContent = `${Number(view.speed).toFixed(1)}×`
+
+  const loop = document.getElementById('chkLoop') as HTMLInputElement
+  loop.checked = view.loop
+  viewer.loop = view.loop
+
+  viewer.setViewMode(view.viewMode)
+  syncViewModeUi()
+  void api.setConfig({ viewMode: view.viewMode as ViewMode })
+
+  const markerMode = document.getElementById('markerMode') as HTMLSelectElement
+  markerMode.value = view.markerMode
+  viewer.setUvMarkerMode(view.markerMode)
+  void api.setConfig({ markerMode: view.markerMode })
+
+  const markerRadius = document.getElementById('markerRadius') as HTMLInputElement
+  markerRadius.value = String(view.markerRadius)
+  document.getElementById('markerRadiusVal')!.textContent = `${view.markerRadius}%`
+  texPanel.markerRadius = view.markerRadius
+  viewer.setUvMarkerRadius(view.markerRadius)
+  void api.setConfig({ markerRadius: view.markerRadius })
+
+  const markerColor = document.getElementById('markerColor') as HTMLInputElement
+  markerColor.value = view.markerColor
+  document.getElementById('markerColorHex')!.textContent = view.markerColor
+  texPanel.markerColor = view.markerColor
+  viewer.setUvMarkerColor(view.markerColor)
+  void api.setConfig({ markerColor: view.markerColor })
+
+  const meshColor = document.getElementById('meshDefaultColor') as HTMLInputElement
+  meshColor.value = view.meshDefaultColor
+  document.getElementById('meshDefaultColorHex')!.textContent = view.meshDefaultColor
+  viewer.setMeshDefaultColor(view.meshDefaultColor)
+  void api.setConfig({ meshDefaultColor: view.meshDefaultColor })
+
+  updateMarkerTag()
+  updateFrameUi()
+  texPanel.draw()
+}
+
+async function confirmDiscardIfDirty(): Promise<boolean> {
+  if (!projectDirty) return true
+  return window.confirm('Hay cambios sin guardar. ¿Continuar y descartarlos?')
+}
+
+async function saveProject(asNew: boolean): Promise<void> {
+  const data = collectSkinProject()
+  if (!data) {
+    log('No hay mesh cargado para guardar el proyecto', 'warn')
+    return
+  }
+  let path = currentProjectPath
+  if (asNew || !path) {
+    const def =
+      savedExport.skinName || data.meshName
+        ? `${sanitizeSkinName(savedExport.skinName || data.meshName)}.usproj`
+        : 'skin.usproj'
+    path = await api.chooseSaveProject(def)
+    if (!path) return
+  }
+  await api.writeProject(path, data)
+  setProjectClean(path)
+  await pushRecentProject(path)
+  log(`Proyecto guardado: ${path}`, 'ok')
+}
+
+async function openProjectAt(filePath: string): Promise<void> {
+  try {
+    const data = await api.readProject(filePath)
+    suppressProjectDirty = true
+    await selectMesh(data.packagePath, data.meshName, data.className)
+    if (!currentMesh || currentMesh.objectName !== data.meshName) {
+      throw new Error('No se pudo cargar el mesh del proyecto')
+    }
+    for (const slot of data.slots) {
+      const ok = await api.pathExists(slot.path)
+      if (!ok) {
+        log(`Slot ${slot.index}: archivo no encontrado (${slot.path})`, 'warn')
+        continue
+      }
+      await loadTextureForSlot(slot.index, slot.path)
+    }
+    applyProjectView(data.view)
+    savedExport = { ...data.export }
+    setProjectClean(filePath)
+    await pushRecentProject(filePath)
+    log(`Proyecto abierto: ${filePath}`, 'ok')
+  } catch (err) {
+    log(err instanceof Error ? err.message : String(err), 'err')
+  } finally {
+    suppressProjectDirty = false
+    updateWindowTitle()
+  }
+}
+
+async function openProjectFromPath(filePath: string): Promise<void> {
+  if (!(await confirmDiscardIfDirty())) return
+  await openProjectAt(filePath)
+}
+
+async function openProjectDialog(): Promise<void> {
+  if (!(await confirmDiscardIfDirty())) return
+  const path = await api.chooseOpenProject()
+  if (!path) return
+  await openProjectAt(path)
+}
 
 texPanel.onUvHover = (uv) => viewer.setUvMarker('hover', texPanel.selectedSlot, uv)
 texPanel.onUvPin = (uv) => viewer.setUvMarker('pin', texPanel.selectedSlot, uv)
@@ -799,6 +1174,9 @@ function highlightMatch(name: string, query: string): string {
 async function refreshConfig(): Promise<void> {
   const cfg = await api.getConfig()
   gamePathEl.textContent = cfg.gameDir
+  recentProjects = cfg.recentProjects ?? []
+  void renderRecentProjectsMenu()
+  updateWindowTitle()
   applyLayout(cfg.layout)
   const lightSel = document.getElementById('lightMode') as HTMLSelectElement
   lightSel.value = cfg.lightingMode
@@ -965,6 +1343,16 @@ async function selectMesh(
     const mesh = await loadMeshFromPackageBuffer(buf, packagePath, objectName, className)
     currentMesh = mesh
     currentPackagePath = packagePath
+    const info = resolvePlayerMeshInfo(mesh.objectName)
+    if (!suppressProjectDirty) {
+      savedExport = {
+        skinType: info.isPlayer ? 'player' : 'monster',
+        skinName: savedExport.skinName || 'NuevaSkin',
+        description: savedExport.description,
+        packageName: info.package
+      }
+      markProjectDirty()
+    }
     viewer.setMesh(mesh)
     texPanel.setMesh(mesh)
     const chkOrig = document.getElementById('chkShowOriginals') as HTMLInputElement
@@ -1005,24 +1393,23 @@ async function selectMesh(
       log(`AVISO geometría: ${mesh.geometrySource.note}`, 'warn')
     }
     const gen = meshGeneration
-    void resolveSlotTextures(mesh, packagePath, {
+    const originals = await resolveSlotTextures(mesh, packagePath, {
       loadReader: async (p) => {
         const b = await getPackageBuffer(p)
         return UnrealPackageReader.load(b)
       },
       findPackage: (name) => api.findPackage(name),
       log: (msg, cls) => log(msg, cls)
-    }).then((originals) => {
-      if (gen !== meshGeneration) return
-      for (const [slot, tex] of originals) {
-        viewer.setSlotOriginalTexture(slot, tex.canvas)
-        texPanel.setSlotOriginal(slot, tex.canvas, {
-          name: tex.name,
-          format: tex.format
-        })
-      }
-      refreshSlotsUi()
     })
+    if (gen !== meshGeneration) return
+    for (const [slot, tex] of originals) {
+      viewer.setSlotOriginalTexture(slot, tex.canvas)
+      texPanel.setSlotOriginal(slot, tex.canvas, {
+        name: tex.name,
+        format: tex.format
+      })
+    }
+    refreshSlotsUi()
   } catch (err) {
     log(err instanceof Error ? err.message : String(err), 'err')
   }
@@ -1127,8 +1514,7 @@ function refreshSlotsUi(): void {
   texWarn.textContent = warns.join(' ')
   document.getElementById('tagTex')!.textContent = `${slots.length} slots`
   document.getElementById('tagExport')!.textContent = `${ready} / ${slots.length} slots listos`
-  document.getElementById('exportSummary')!.textContent =
-    `${ready} de ${slots.length} slots con textura`
+  void updateExportSummary(ready, slots.length)
   syncOriginalButtons()
   syncCompareButton()
   refreshUvTemplateBgOptions()
@@ -1194,6 +1580,7 @@ async function clearSlotUser(slot: number): Promise<void> {
   texPanel.clearSlotUserTexture(slot)
   syncPaintSlot(slot)
   refreshSlotsUi()
+  markProjectDirty()
 }
 
 function syncOriginalButtons(): void {
@@ -1286,6 +1673,7 @@ async function loadTextureForSlot(slot: number, filePath: string): Promise<void>
         }
       }
       refreshSlotsUi()
+      markProjectDirty()
       log(`Textura slot ${slot}: ${filePath} (${state.width}×${state.height})`, 'ok')
       return
     } catch (err) {
@@ -1339,6 +1727,7 @@ document.getElementById('markerColor')!.addEventListener('input', (e) => {
   viewer.setUvMarkerColor(hex)
   document.getElementById('markerColorHex')!.textContent = hex
   texPanel.draw()
+  markProjectDirty()
 })
 document.getElementById('markerColor')!.addEventListener('change', async (e) => {
   await api.setConfig({ markerColor: (e.target as HTMLInputElement).value })
@@ -1347,6 +1736,7 @@ document.getElementById('markerMode')!.addEventListener('change', async (e) => {
   const mode = (e.target as HTMLSelectElement).value as '2d' | '3d' | 'both'
   viewer.setUvMarkerMode(mode)
   updateMarkerTag()
+  markProjectDirty()
   await api.setConfig({ markerMode: mode })
 })
 document.getElementById('markerRadius')!.addEventListener('input', (e) => {
@@ -1356,6 +1746,7 @@ document.getElementById('markerRadius')!.addEventListener('input', (e) => {
   viewer.setUvMarkerRadius(percent)
   updateMarkerTag()
   texPanel.draw()
+  markProjectDirty()
 })
 document.getElementById('markerRadius')!.addEventListener('change', async (e) => {
   await api.setConfig({ markerRadius: Number((e.target as HTMLInputElement).value) })
@@ -1364,6 +1755,7 @@ document.getElementById('meshDefaultColor')!.addEventListener('input', (e) => {
   const hex = (e.target as HTMLInputElement).value
   viewer.setMeshDefaultColor(hex)
   document.getElementById('meshDefaultColorHex')!.textContent = hex
+  markProjectDirty()
 })
 document.getElementById('meshDefaultColor')!.addEventListener('change', async (e) => {
   await api.setConfig({ meshDefaultColor: (e.target as HTMLInputElement).value })
@@ -1476,6 +1868,7 @@ document.getElementById('chkGrid')!.addEventListener('change', (e) => {
 document.getElementById('bgColor')!.addEventListener('input', (e) => {
   userPickedBackground = true
   viewer.setBackground((e.target as HTMLInputElement).value)
+  markProjectDirty()
 })
 document.getElementById('themeSelect')!.addEventListener('change', async (e) => {
   const theme = (e.target as HTMLSelectElement).value as UiTheme
@@ -1485,18 +1878,22 @@ document.getElementById('themeSelect')!.addEventListener('change', async (e) => 
 document.getElementById('lightMode')!.addEventListener('change', async (e) => {
   const mode = (e.target as HTMLSelectElement).value as LightingMode
   viewer.setLightingMode(mode)
+  markProjectDirty()
   await api.setConfig({ lightingMode: mode })
 })
 document.getElementById('texFilter')!.addEventListener('change', () => {
   applyTexFilterFromUi()
+  markProjectDirty()
 })
 document.getElementById('drawScale')!.addEventListener('change', (e) => {
   viewer.setDrawScale(Number((e.target as HTMLInputElement).value) || 1)
+  markProjectDirty()
 })
 
 document.getElementById('seqSelect')!.addEventListener('change', (e) => {
   viewer.setSequence(Number((e.target as HTMLSelectElement).value))
   updateFrameUi()
+  markProjectDirty()
 })
 document.getElementById('btnPlay')!.addEventListener('click', () => togglePlay())
 document.getElementById('btnStepBack')!.addEventListener('click', () => stepAnim(-1))
@@ -1595,15 +1992,18 @@ document.getElementById('speed')!.addEventListener('input', (e) => {
   const v = Number((e.target as HTMLInputElement).value)
   viewer.speed = v
   document.getElementById('speedVal')!.textContent = `${v.toFixed(1)}×`
+  markProjectDirty()
 })
 document.getElementById('speed')!.addEventListener('dblclick', () => {
   const speed = document.getElementById('speed') as HTMLInputElement
   speed.value = '1'
   viewer.speed = 1
   document.getElementById('speedVal')!.textContent = '1.0×'
+  markProjectDirty()
 })
 document.getElementById('chkLoop')!.addEventListener('change', (e) => {
   viewer.loop = (e.target as HTMLInputElement).checked
+  markProjectDirty()
 })
 const frameSlider = document.getElementById('frameSlider') as HTMLInputElement
 frameSlider.addEventListener('input', () => {
@@ -1686,6 +2086,19 @@ document.getElementById('btnUvExport')!.addEventListener('click', async () => {
 window.addEventListener(
   'keydown',
   (e) => {
+    if ((e.ctrlKey || e.metaKey) && !isExportModalOpen()) {
+      const key = e.key.toLowerCase()
+      if (key === 'o') {
+        e.preventDefault()
+        void openProjectDialog()
+        return
+      }
+      if (key === 's') {
+        e.preventDefault()
+        void saveProject(e.shiftKey)
+        return
+      }
+    }
     if (isTypingTarget(e.target)) return
     if (e.code === 'Space' || e.key === ' ') {
       if (e.repeat || hasModifier(e)) return
@@ -1774,20 +2187,26 @@ window.addEventListener('resize', () => {
 
 const exportModal = document.getElementById('exportModal')!
 
+function isExportModalOpen(): boolean {
+  return !exportModal.classList.contains('hidden')
+}
+
 document.getElementById('btnExport')!.addEventListener('click', async () => {
   if (!currentMesh) return
   const info = resolvePlayerMeshInfo(currentMesh.objectName)
-  ;(document.getElementById('exType') as HTMLSelectElement).value = info.isPlayer
-    ? 'player'
-    : 'monster'
+  const skinType = savedExport.skinType || (info.isPlayer ? 'player' : 'monster')
+  const packageName = savedExport.packageName || info.package
+  const skinName = savedExport.skinName || 'NuevaSkin'
+  ;(document.getElementById('exType') as HTMLSelectElement).value = skinType
   ;(document.getElementById('exMesh') as HTMLInputElement).value = currentMesh.objectName
-  ;(document.getElementById('exPackage') as HTMLInputElement).value = info.package
+  ;(document.getElementById('exPackage') as HTMLInputElement).value = packageName
   ;(document.getElementById('exFolder') as HTMLInputElement).value = info.folder
   const nameInput = document.getElementById('exName') as HTMLInputElement
-  if (!nameInput.value) nameInput.value = 'NuevaSkin'
-  ;(document.getElementById('exDesc') as HTMLInputElement).value = prettyDesc(
-    sanitizeSkinName(nameInput.value)
-  )
+  nameInput.value = skinName
+  const desc = document.getElementById('exDesc') as HTMLInputElement
+  desc.value = savedExport.description || prettyDesc(sanitizeSkinName(skinName))
+  if (savedExport.description) desc.dataset.touched = '1'
+  else delete desc.dataset.touched
   const cfg = await api.getConfig()
   ;(document.getElementById('exOut') as HTMLInputElement).value =
     cfg.lastExportDir ?? (await api.getDesktop())
@@ -1795,6 +2214,7 @@ document.getElementById('btnExport')!.addEventListener('click', async () => {
   updateUbsBlock()
   document.getElementById('exError')!.textContent = ''
   exportModal.classList.remove('hidden')
+  await refreshExportChecks()
 })
 
 function renderExportSlots(): void {
@@ -1830,19 +2250,34 @@ document.getElementById('exName')!.addEventListener('input', () => {
   const desc = document.getElementById('exDesc') as HTMLInputElement
   if (!desc.dataset.touched) desc.value = prettyDesc(n)
   updateUbsBlock()
+  syncSavedExportFromForm()
+  void refreshExportChecks()
 })
 document.getElementById('exDesc')!.addEventListener('input', () => {
   ;(document.getElementById('exDesc') as HTMLInputElement).dataset.touched = '1'
+  syncSavedExportFromForm()
+  void refreshExportChecks()
 })
-document.getElementById('exType')!.addEventListener('change', updateUbsBlock)
-document.getElementById('exPackage')!.addEventListener('input', updateUbsBlock)
+document.getElementById('exType')!.addEventListener('change', () => {
+  updateUbsBlock()
+  syncSavedExportFromForm()
+  void refreshExportChecks()
+})
+document.getElementById('exPackage')!.addEventListener('input', () => {
+  updateUbsBlock()
+  syncSavedExportFromForm()
+  void refreshExportChecks()
+})
 document.getElementById('exCancel')!.addEventListener('click', () => {
   exportModal.classList.add('hidden')
 })
 document.getElementById('exChooseOut')!.addEventListener('click', async () => {
   try {
     const dir = await api.chooseExportDir()
-    if (dir) (document.getElementById('exOut') as HTMLInputElement).value = dir
+    if (dir) {
+      ;(document.getElementById('exOut') as HTMLInputElement).value = dir
+      void refreshExportChecks()
+    }
   } catch (err) {
     document.getElementById('exError')!.textContent =
       err instanceof Error ? err.message : String(err)
@@ -1852,15 +2287,29 @@ document.getElementById('exCopyUbs')!.addEventListener('click', async () => {
   const t = (document.getElementById('exUbsText') as HTMLTextAreaElement).value
   await navigator.clipboard.writeText(t)
 })
+document.getElementById('chkPaintInExport')!.addEventListener('change', () => {
+  void refreshExportChecks()
+  void updateExportSummary(
+    texPanel.getSlots().filter((s) => s.pngPath && s.image).length,
+    texPanel.getSlots().length
+  )
+})
 document.getElementById('exDo')!.addEventListener('click', async () => {
   const errEl = document.getElementById('exError')!
   errEl.textContent = ''
   if (!currentMesh) return
   try {
+    await refreshExportChecks()
+    if (lastExportChecks.some((c) => c.level === 'error')) {
+      throw new Error(lastExportChecks.find((c) => c.level === 'error')!.message)
+    }
     const skinName = sanitizeSkinName((document.getElementById('exName') as HTMLInputElement).value)
     const packageName = (document.getElementById('exPackage') as HTMLInputElement).value.trim()
     const meshName = currentMesh.objectName
-    if (!packageStartsWithMesh(packageName, meshName)) {
+    const skinType = (document.getElementById('exType') as HTMLSelectElement).value as
+      | 'player'
+      | 'monster'
+    if (skinType === 'player' && !packageStartsWithMesh(packageName, meshName)) {
       throw new Error(
         `El paquete debe empezar con el nombre del mesh (${meshName}). Ej: ${meshName}Custom`
       )
@@ -1894,10 +2343,9 @@ document.getElementById('exDo')!.addEventListener('click', async () => {
     const pngSourceDir = slots[0]?.pngPath
       ? slots[0].pngPath.replace(/[/\\][^/\\]+$/, '')
       : ''
+    syncSavedExportFromForm()
     const result = await api.exportSkin({
-      skinType: (document.getElementById('exType') as HTMLSelectElement).value as
-        | 'player'
-        | 'monster',
+      skinType,
       skinName,
       description:
         (document.getElementById('exDesc') as HTMLInputElement).value || prettyDesc(skinName),

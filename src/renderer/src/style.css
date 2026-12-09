@@ -445,6 +445,70 @@ label.tool-toggle:hover {
   color: var(--accent);
 }
 
+.menu-item:disabled,
+.menu-item.disabled {
+  opacity: 0.45;
+  pointer-events: none;
+  color: var(--text-2);
+}
+
+.menu-sep {
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--border);
+}
+
+.menu-label {
+  padding: 4px 12px 2px;
+  font-size: var(--fs-label);
+  color: var(--text-2);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0;
+  max-height: 160px;
+  overflow: auto;
+}
+
+.check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text);
+}
+
+.check-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r);
+  margin-top: 4px;
+  flex: 0 0 auto;
+  background: var(--text-2);
+}
+
+.check-row.level-ok .check-dot {
+  background: var(--ok);
+}
+
+.check-row.level-warn .check-dot {
+  background: var(--warn);
+}
+
+.check-row.level-error .check-dot {
+  background: var(--danger);
+}
+
+.check-msg {
+  font-size: 11px;
+}
+
 .menubar .path {
   margin-left: auto;
   color: var(--text-2);
