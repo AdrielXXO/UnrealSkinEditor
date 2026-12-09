@@ -1,4 +1,5 @@
 import type { MeshData, MeshTriangleData } from '@shared/types'
+import { bindFileDropZone } from '../fileDrop'
 import { decodeTga } from './tga'
 
 export type SlotImage = HTMLImageElement | HTMLCanvasElement
@@ -35,7 +36,6 @@ export class TexturePanel {
   private ctx: CanvasRenderingContext2D
   private dropZone: HTMLElement | null = null
   private dropHint: HTMLElement | null = null
-  private dragDepth = 0
   private mesh: MeshData | null = null
   private slots = new Map<number, SlotState>()
   selectedSlot = 0
@@ -61,6 +61,7 @@ export class TexturePanel {
   onSlotChange?: (slot: number) => void
   onDropTexture?: (slot: number, filePath: string, fileCount: number) => void
   onDropUnsupported?: (fileName: string) => void
+  onDropLog?: (msg: string, cls?: string) => void
   getPathForFile?: (file: File) => string
   onUvHover?: (uv: { u: number; v: number } | null) => void
   onUvPin?: (uv: { u: number; v: number } | null) => void
@@ -72,16 +73,48 @@ export class TexturePanel {
     this.draw()
   }
 
-  setDropZone(wrap: HTMLElement): void {
-    this.dropZone = wrap
-    let hint = wrap.querySelector('.drop-hint') as HTMLElement | null
+  setDropZone(highlight: HTMLElement, listen?: HTMLElement): void {
+    this.dropZone = highlight
+    let hint = highlight.querySelector('.drop-hint') as HTMLElement | null
     if (!hint) {
       hint = document.createElement('div')
       hint.className = 'drop-hint'
-      wrap.appendChild(hint)
+      highlight.appendChild(hint)
     }
     this.dropHint = hint
-    this.bindDropZone(wrap)
+    this.bindDropZone(listen ?? highlight, highlight)
+  }
+
+  handleDroppedFiles(files: File[], slot?: number, source = 'UV'): void {
+    const targetSlot = slot ?? this.selectedSlot
+    if (files.length === 0) {
+      this.onDropLog?.(`[drop ${source}] archivos=0, ruta=, ext=, slot=${targetSlot}`, 'warn')
+      this.onDropLog?.(`[drop ${source}] descartado: sin archivos`, 'warn')
+      return
+    }
+    const file = files[0]
+    const filePath = this.getPathForFile?.(file) ?? ''
+    const ext = filePath ? extOf(filePath) : extOf(file.name)
+    this.onDropLog?.(
+      `[drop ${source}] archivos=${files.length}, ruta=${filePath || '(vacía)'}, ext=${ext || '?'}, slot=${targetSlot}`
+    )
+    if (!filePath) {
+      this.onDropLog?.(`[drop ${source}] descartado: sin ruta`, 'warn')
+      this.onDropUnsupported?.(file.name)
+      return
+    }
+    if (!SUPPORTED_EXT.has(ext)) {
+      this.onDropLog?.(`[drop ${source}] descartado: extensión no soportada`, 'warn')
+      this.onDropUnsupported?.(file.name)
+      return
+    }
+    if (files.length > 1) {
+      this.onDropLog?.(
+        `[drop ${source}] se usó el primer archivo de ${files.length} soltados`,
+        'warn'
+      )
+    }
+    this.onDropTexture?.(targetSlot, filePath, files.length)
   }
 
   setMesh(mesh: MeshData): void {
@@ -381,49 +414,17 @@ export class TexturePanel {
     })
   }
 
-  private bindDropZone(wrap: HTMLElement): void {
-    const setActive = (on: boolean): void => {
-      wrap.classList.toggle('drop-active', on)
-      if (this.dropHint) {
-        this.dropHint.textContent = on
-          ? `Soltá la imagen para el slot ${this.selectedSlot}`
-          : ''
-      }
-    }
-
-    wrap.addEventListener('dragenter', (e) => {
-      e.preventDefault()
-      this.dragDepth++
-      setActive(true)
-    })
-    wrap.addEventListener('dragover', (e) => {
-      e.preventDefault()
-      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
-      setActive(true)
-    })
-    wrap.addEventListener('dragleave', (e) => {
-      e.preventDefault()
-      this.dragDepth = Math.max(0, this.dragDepth - 1)
-      if (this.dragDepth === 0) setActive(false)
-    })
-    wrap.addEventListener('drop', (e) => {
-      e.preventDefault()
-      this.dragDepth = 0
-      setActive(false)
-      const files = e.dataTransfer?.files
-      if (!files || files.length === 0) return
-      const file = files[0]
-      const filePath = this.getPathForFile?.(file) ?? ''
-      if (!filePath) {
-        this.onDropUnsupported?.(file.name)
-        return
-      }
-      const ext = extOf(filePath)
-      if (!SUPPORTED_EXT.has(ext)) {
-        this.onDropUnsupported?.(file.name)
-        return
-      }
-      this.onDropTexture?.(this.selectedSlot, filePath, files.length)
+  private bindDropZone(listen: HTMLElement, highlight: HTMLElement): void {
+    bindFileDropZone(listen, {
+      setActive: (on) => {
+        highlight.classList.toggle('drop-active', on)
+        if (this.dropHint) {
+          this.dropHint.textContent = on
+            ? `Soltá la imagen para el slot ${this.selectedSlot}`
+            : ''
+        }
+      },
+      onFiles: (files) => this.handleDroppedFiles(files, this.selectedSlot, 'UV')
     })
   }
 

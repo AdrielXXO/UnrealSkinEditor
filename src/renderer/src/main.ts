@@ -9,6 +9,7 @@ import { MeshViewer } from './viewer/MeshViewer'
 import { TexturePanel, isPowerOfTwo } from './texture-panel/TexturePanel'
 import { ICON_SPRITE, icon } from './icons'
 import { applyLayout, initLayout } from './layout'
+import { bindFileDropZone } from './fileDrop'
 
 const api = window.skinEditor
 const app = document.getElementById('app')!
@@ -77,6 +78,7 @@ app.innerHTML =
   <main class="center">
     <div class="viewport-wrap">
       <canvas id="viewport"></canvas>
+      <div class="drop-hint vp-drop-hint"></div>
       <div class="vp-overlay left">
         <button id="btnReset" type="button" class="ib lg" title="Reset vista (R)">${icon('reset')}</button>
         <button id="btnAutoRot" type="button" class="ib lg" title="Auto-rotar">${icon('rot')}</button>
@@ -106,7 +108,7 @@ app.innerHTML =
       <div id="vpInfo">—</div>
     </div>
     <div class="transport">
-      <button id="btnPlay" type="button" class="ib" title="Pausa" aria-label="Pausa">${icon('pause')}</button>
+      <button id="btnPlay" type="button" class="ib" title="Pausa (Espacio)" aria-label="Pausa (Espacio)">${icon('pause')}</button>
       <input id="frameSlider" type="range" min="0" max="0" value="0" />
       <span id="frameLabel">0 / 0</span>
       <span class="sep"></span>
@@ -288,9 +290,21 @@ function syncExportButtons(): void {
 function setPlayState(playing: boolean): void {
   const btn = document.getElementById('btnPlay')!
   btn.innerHTML = icon(playing ? 'pause' : 'play')
-  const label = playing ? 'Pausa' : 'Play'
+  const label = playing ? 'Pausa (Espacio)' : 'Play (Espacio)'
   btn.title = label
   btn.setAttribute('aria-label', label)
+}
+
+function togglePlay(): void {
+  viewer.playing = !viewer.playing
+  setPlayState(viewer.playing)
+}
+
+function resolveDropSlot(): number {
+  const slots = texPanel.getSlots()
+  if (slots.some((s) => s.index === texPanel.selectedSlot)) return texPanel.selectedSlot
+  if (slots.some((s) => s.index === 0)) return 0
+  return slots[0]?.index ?? 0
 }
 
 function markerModeLabel(mode: string): string {
@@ -388,8 +402,24 @@ function themeDefaults(theme: UiTheme): {
 
 const viewer = new MeshViewer(document.getElementById('viewport') as HTMLCanvasElement)
 const texPanel = new TexturePanel(document.getElementById('texCanvas') as HTMLCanvasElement)
-texPanel.setDropZone(document.getElementById('texCanvasWrap')!)
 texPanel.getPathForFile = (file) => api.getPathForFile(file)
+texPanel.onDropLog = (msg, cls) => log(msg, cls)
+texPanel.setDropZone(
+  document.getElementById('texCanvasWrap')!,
+  document.querySelector<HTMLElement>('.sec[data-sec="uv"]') ?? undefined
+)
+
+{
+  const vpWrap = document.querySelector('.viewport-wrap') as HTMLElement
+  const vpHint = vpWrap.querySelector('.vp-drop-hint') as HTMLElement
+  bindFileDropZone(vpWrap, {
+    setActive: (on) => {
+      vpWrap.classList.toggle('drop-active', on)
+      vpHint.textContent = on ? `Soltá la imagen para el slot ${resolveDropSlot()}` : ''
+    },
+    onFiles: (files) => texPanel.handleDroppedFiles(files, resolveDropSlot(), '3D')
+  })
+}
 
 initLayout({
   onPersist: (layout) => {
@@ -755,6 +785,11 @@ function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms))
 }
 
+function loadDiscarded(): boolean {
+  log('[drop] carga descartada por cambio de mesh/carga posterior', 'warn')
+  return true
+}
+
 async function loadTextureForSlot(slot: number, filePath: string): Promise<void> {
   const gen = meshGeneration
   const token = (slotLoadTokens.get(slot) ?? 0) + 1
@@ -764,12 +799,21 @@ async function loadTextureForSlot(slot: number, filePath: string): Promise<void>
 
   for (let attempt = 0; attempt < delays.length; attempt++) {
     if (delays[attempt] > 0) await sleep(delays[attempt])
-    if (gen !== meshGeneration || slotLoadTokens.get(slot) !== token) return
+    if (gen !== meshGeneration || slotLoadTokens.get(slot) !== token) {
+      loadDiscarded()
+      return
+    }
     try {
       const buf = await api.readFile(filePath)
-      if (gen !== meshGeneration || slotLoadTokens.get(slot) !== token) return
+      if (gen !== meshGeneration || slotLoadTokens.get(slot) !== token) {
+        loadDiscarded()
+        return
+      }
       const state = await texPanel.setPng(slot, filePath, buf)
-      if (gen !== meshGeneration || slotLoadTokens.get(slot) !== token) return
+      if (gen !== meshGeneration || slotLoadTokens.get(slot) !== token) {
+        loadDiscarded()
+        return
+      }
       if (state.image) viewer.setSlotTexture(slot, state.image)
       const pathChanged = slotWatchPaths.get(slot) !== filePath
       slotWatchPaths.set(slot, filePath)
@@ -777,6 +821,7 @@ async function loadTextureForSlot(slot: number, filePath: string): Promise<void>
         await api.startWatcher(slot, filePath)
         if (gen !== meshGeneration || slotLoadTokens.get(slot) !== token) {
           await api.stopWatcher(slot)
+          loadDiscarded()
           return
         }
       }
@@ -788,14 +833,16 @@ async function loadTextureForSlot(slot: number, filePath: string): Promise<void>
     }
   }
 
-  if (gen !== meshGeneration || slotLoadTokens.get(slot) !== token) return
+  if (gen !== meshGeneration || slotLoadTokens.get(slot) !== token) {
+    loadDiscarded()
+    return
+  }
   texPanel.markReloadError(slot, lastErr instanceof Error ? lastErr.message : String(lastErr))
   log(lastErr instanceof Error ? lastErr.message : String(lastErr), 'err')
   refreshSlotsUi()
 }
 
-texPanel.onDropTexture = (slot, filePath, fileCount) => {
-  if (fileCount > 1) log(`Se usó el primer archivo de ${fileCount} soltados`, 'warn')
+texPanel.onDropTexture = (slot, filePath, _fileCount) => {
   void loadTextureForSlot(slot, filePath)
 }
 texPanel.onDropUnsupported = (fileName) => {
@@ -862,7 +909,9 @@ document.getElementById('meshDefaultColor')!.addEventListener('change', async (e
   await api.setConfig({ meshDefaultColor: (e.target as HTMLInputElement).value })
 })
 
+window.addEventListener('dragenter', (e) => e.preventDefault())
 window.addEventListener('dragover', (e) => e.preventDefault())
+window.addEventListener('dragleave', (e) => e.preventDefault())
 window.addEventListener('drop', (e) => e.preventDefault())
 
 document.getElementById('btnGameDir')!.addEventListener('click', async () => {
@@ -989,10 +1038,7 @@ document.getElementById('seqSelect')!.addEventListener('change', (e) => {
   viewer.setSequence(Number((e.target as HTMLSelectElement).value))
   updateFrameUi()
 })
-document.getElementById('btnPlay')!.addEventListener('click', () => {
-  viewer.playing = !viewer.playing
-  setPlayState(viewer.playing)
-})
+document.getElementById('btnPlay')!.addEventListener('click', () => togglePlay())
 document.getElementById('speed')!.addEventListener('input', (e) => {
   const v = Number((e.target as HTMLInputElement).value)
   viewer.speed = v
@@ -1045,6 +1091,21 @@ document.getElementById('btnUvExport')!.addEventListener('click', async () => {
 window.addEventListener('keydown', (e) => {
   const tag = (e.target as HTMLElement).tagName
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+  if (e.code === 'Space' || e.key === ' ') {
+    if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return
+    const t = e.target as HTMLElement | null
+    if (
+      t &&
+      t.closest(
+        'input, textarea, select, button, [contenteditable="true"], [tabindex], [role="menuitem"], [role="separator"]'
+      )
+    ) {
+      return
+    }
+    e.preventDefault()
+    togglePlay()
+    return
+  }
   if (e.key === 'Escape') {
     texPanel.clearPin()
     return
