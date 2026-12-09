@@ -8,6 +8,7 @@ import { loadMeshFromPackageBuffer, summarizePackageMeshes, UnrealPackageReader 
 import { resolveSlotTextures } from './reader/resolveTextures'
 import { MeshViewer } from './viewer/MeshViewer'
 import { TexturePanel, isPowerOfTwo } from './texture-panel/TexturePanel'
+import { PaintLayers, type PaintTool } from './paint/PaintLayers'
 import { ICON_SPRITE, icon } from './icons'
 import { applyLayout, initLayout } from './layout'
 import { bindFileDropZone } from './fileDrop'
@@ -85,6 +86,11 @@ app.innerHTML =
         <div class="vp-view-label">Perfil</div>
         <div class="vp-view-label">Espalda</div>
       </div>
+      <div class="vp-compare-ui" hidden>
+        <div class="vp-compare-label left">Original</div>
+        <div class="vp-compare-label right">Mía</div>
+        <div class="vp-compare-divider" title="Arrastrar divisor"></div>
+      </div>
       <div class="vp-overlay left">
         <button id="btnReset" type="button" class="ib lg" title="Reset vista (R)">${icon('reset')}</button>
         <button id="btnAutoRot" type="button" class="ib lg" title="Auto-rotar">${icon('rot')}</button>
@@ -109,6 +115,7 @@ app.innerHTML =
           </select>
         </label>
         <span class="sep"></span>
+        <button id="btnCompare" type="button" class="ib" title="Comparar original / mía (C)" disabled>${icon('compare')}</button>
         <label class="tool-toggle with-text" title="Marcador UV→3D"><input id="chkUvMarker" type="checkbox" checked />${icon('pin')} Marcador</label>
       </div>
       <div class="vp-hint"><kbd>Q</kbd> <kbd>E</kbd> inclinar · <kbd>Ctrl</kbd>+arrastrar inclinar · <kbd>R</kbd> reset</div>
@@ -199,6 +206,33 @@ app.innerHTML =
           <button id="btnUvExport" type="button" title="Plantilla UV">Plantilla UV</button>
         </div>
         <div id="texCanvasWrap"><canvas id="texCanvas"></canvas></div>
+      </div>
+    </section>
+
+    <section class="sec" data-sec="paint">
+      <button type="button" class="sec-head" aria-expanded="true">${icon('chev')} Pintura <span class="tag" id="tagPaint">apagado</span></button>
+      <div class="sec-body">
+        <div class="fr-inline" style="gap:6px;flex-wrap:wrap">
+          <button id="btnBrush" type="button" class="ib" title="Pincel (B)">${icon('brush')}</button>
+          <button id="btnEraser" type="button" class="ib" title="Goma (Shift+B)">${icon('eraser')}</button>
+          <input id="paintColor" type="color" value="#ff3344" title="Color" />
+          <label class="fr-inline" title="Tamaño">Tam.
+            <input id="paintSize" type="range" min="1" max="64" step="1" value="8" style="width:72px" />
+            <span id="paintSizeVal">8</span>
+          </label>
+          <label class="fr-inline" title="Opacidad">Opac.
+            <input id="paintOpacity" type="range" min="0.05" max="1" step="0.05" value="1" style="width:72px" />
+            <span id="paintOpacityVal">1.00</span>
+          </label>
+        </div>
+        <div class="fr-inline" style="gap:6px;flex-wrap:wrap;margin-top:6px">
+          <button id="btnPaintUndo" type="button" title="Deshacer (Ctrl+Z)">Deshacer</button>
+          <button id="btnPaintClear" type="button">Limpiar capa</button>
+          <button id="btnPaintExport" type="button">Exportar capa PNG…</button>
+        </div>
+        <label class="tool-toggle" style="margin-top:6px" title="Aplana la capa de pintura sobre la textura al exportar">
+          <input id="chkPaintInExport" type="checkbox" /> Incluir pintura al exportar skin
+        </label>
       </div>
     </section>
 
@@ -358,6 +392,8 @@ async function toggleViewMode(): Promise<void> {
   const next = viewer.getViewMode() === 'triple' ? 'single' : 'triple'
   viewer.setViewMode(next)
   syncViewModeUi()
+  if (next === 'triple') setCompareActive(false)
+  syncCompareButton()
   await api.setConfig({ viewMode: next })
 }
 
@@ -472,12 +508,131 @@ function themeDefaults(theme: UiTheme): {
 
 const viewer = new MeshViewer(document.getElementById('viewport') as HTMLCanvasElement)
 const texPanel = new TexturePanel(document.getElementById('texCanvas') as HTMLCanvasElement)
+const paintLayers = new PaintLayers()
+viewer.setEmptyPaintTexture(paintLayers.getEmptyTexture())
 texPanel.getPathForFile = (file) => api.getPathForFile(file)
 texPanel.onDropLog = (msg, cls) => log(msg, cls)
+texPanel.getPaintCanvas = (slot) => paintLayers.getCanvas(slot)
 texPanel.setDropZone(
   document.getElementById('texCanvasWrap')!,
   document.querySelector<HTMLElement>('.sec[data-sec="uv"]') ?? undefined
 )
+
+let paintTool: PaintTool = 'none'
+let compareSplit = 0.5
+
+function paintLayerSize(slot: number): { w: number; h: number } {
+  const s = texPanel.getSlots().find((x) => x.index === slot)
+  if (s?.image && s.width > 0 && s.height > 0) return { w: s.width, h: s.height }
+  if (s?.original) return { w: s.original.width, h: s.original.height }
+  return { w: 512, h: 512 }
+}
+
+function syncPaintSlot(slot: number): void {
+  const { w, h } = paintLayerSize(slot)
+  paintLayers.ensure(slot, w, h)
+  viewer.setSlotPaintTexture(slot, paintLayers.getTexture(slot))
+  texPanel.requestDraw()
+}
+
+function beginPaintAt(slot: number, u01: number, v01: number): void {
+  if (paintTool === 'none') return
+  const { w, h } = paintLayerSize(slot)
+  const color = (document.getElementById('paintColor') as HTMLInputElement).value
+  const size = Number((document.getElementById('paintSize') as HTMLInputElement).value)
+  const opacity = Number((document.getElementById('paintOpacity') as HTMLInputElement).value)
+  paintLayers.beginStroke(slot, w, h, paintTool, color, size, opacity)
+  paintLayers.strokeTo(slot, u01 * w, v01 * h)
+  viewer.setSlotPaintTexture(slot, paintLayers.getTexture(slot))
+  texPanel.requestDraw()
+}
+
+function movePaintAt(slot: number, u01: number, v01: number): void {
+  if (paintTool === 'none') return
+  const { w, h } = paintLayerSize(slot)
+  paintLayers.strokeTo(slot, u01 * w, v01 * h)
+  texPanel.requestDraw()
+}
+
+function endPaintAt(slot: number): void {
+  paintLayers.endStroke(slot)
+  viewer.setSlotPaintTexture(slot, paintLayers.getTexture(slot))
+  texPanel.requestDraw()
+}
+
+paintLayers.onLayerChange = (slot) => {
+  viewer.setSlotPaintTexture(slot, paintLayers.getTexture(slot))
+  texPanel.requestDraw()
+}
+
+texPanel.onPaintStrokeBegin = (slot, u, v) => beginPaintAt(slot, u, v)
+texPanel.onPaintStrokeMove = (slot, u, v) => movePaintAt(slot, u, v)
+texPanel.onPaintStrokeEnd = (slot) => endPaintAt(slot)
+viewer.onPaintStrokeBegin = (slot, u, v) => beginPaintAt(slot, u, v)
+viewer.onPaintStrokeMove = (slot, u, v) => movePaintAt(slot, u, v)
+viewer.onPaintStrokeEnd = (slot) => endPaintAt(slot)
+
+texPanel.onCompareSplit = (split) => {
+  compareSplit = split
+  viewer.compareSplit = split
+  syncCompareDivider()
+}
+
+function syncCompareDivider(): void {
+  const ui = document.querySelector('.vp-compare-ui') as HTMLElement
+  const div = ui.querySelector('.vp-compare-divider') as HTMLElement
+  div.style.left = `${compareSplit * 100}%`
+}
+
+function canCompare(): boolean {
+  return texPanel.canCompareSelected() && viewer.getViewMode() === 'single'
+}
+
+function setCompareActive(on: boolean): void {
+  if (on && !canCompare()) on = false
+  viewer.setCompareActive(on)
+  texPanel.compareActive = on
+  texPanel.compareSplit = compareSplit
+  viewer.compareSplit = compareSplit
+  const btn = document.getElementById('btnCompare')!
+  btn.classList.toggle('on', on)
+  const ui = document.querySelector('.vp-compare-ui') as HTMLElement
+  ui.hidden = !on
+  syncCompareDivider()
+  texPanel.requestDraw()
+  syncCompareButton()
+}
+
+function syncCompareButton(): void {
+  const btn = document.getElementById('btnCompare') as HTMLButtonElement
+  const ok = canCompare()
+  btn.disabled = !ok
+  if (!ok) {
+    btn.title = viewer.getViewMode() === 'triple'
+      ? 'Comparar no disponible en vista de 3 ángulos'
+      : 'Requiere original y textura del usuario en el slot'
+    if (viewer.getCompareActive()) setCompareActive(false)
+  } else {
+    btn.title = 'Comparar original / mía (C)'
+  }
+}
+
+function setPaintTool(tool: PaintTool): void {
+  paintTool = tool
+  viewer.setPaintTool(tool)
+  texPanel.paintTool = tool
+  document.getElementById('btnBrush')!.classList.toggle('on', tool === 'brush')
+  document.getElementById('btnEraser')!.classList.toggle('on', tool === 'eraser')
+  const tag = document.getElementById('tagPaint')!
+  tag.textContent =
+    tool === 'brush' ? 'pincel' : tool === 'eraser' ? 'goma' : 'apagado'
+}
+
+function clearPaintForMesh(): void {
+  paintLayers.clearAll()
+  viewer.clearPaintTextures()
+  texPanel.requestDraw()
+}
 
 {
   const vpWrap = document.querySelector('.viewport-wrap') as HTMLElement
@@ -719,9 +874,12 @@ async function selectMesh(
     slotWatchPaths.clear()
     slotLoadTokens.clear()
     viewer.clearSlotTextures()
+    clearPaintForMesh()
     viewer.setUvMarker('hover', texPanel.selectedSlot, null)
     viewer.setUvMarker('pin', texPanel.selectedSlot, null)
     texPanel.clearPin()
+    setPaintTool('none')
+    setCompareActive(false)
     texWarn.textContent = ''
     activeMeshKey = meshKey(packagePath, objectName)
     renderPackages()
@@ -895,9 +1053,13 @@ function refreshSlotsUi(): void {
   document.getElementById('exportSummary')!.textContent =
     `${ready} de ${slots.length} slots con textura`
   syncOriginalButtons()
+  syncCompareButton()
   refreshUvTemplateBgOptions()
   updateFrameUi()
   updateStatusBar()
+  for (const s of slots) {
+    if (paintLayers.getCanvas(s.index)) syncPaintSlot(s.index)
+  }
 }
 
 function slotActionButton(
@@ -1032,6 +1194,10 @@ async function loadTextureForSlot(slot: number, filePath: string): Promise<void>
         return
       }
       if (state.image) viewer.setSlotTexture(slot, state.image)
+      if (paintLayers.getCanvas(slot) || paintLayers.hasContent(slot)) {
+        paintLayers.ensure(slot, state.width, state.height)
+        viewer.setSlotPaintTexture(slot, paintLayers.getTexture(slot))
+      }
       const pathChanged = slotWatchPaths.get(slot) !== filePath
       slotWatchPaths.set(slot, filePath)
       if (pathChanged) {
@@ -1264,6 +1430,78 @@ document.getElementById('btnClearAB')!.addEventListener('click', () => clearLoop
 document.getElementById('btnViewMode')!.addEventListener('click', () => {
   void toggleViewMode()
 })
+document.getElementById('btnCompare')!.addEventListener('click', () => {
+  if (!canCompare()) return
+  setCompareActive(!viewer.getCompareActive())
+})
+document.getElementById('btnBrush')!.addEventListener('click', () => {
+  setPaintTool(paintTool === 'brush' ? 'none' : 'brush')
+})
+document.getElementById('btnEraser')!.addEventListener('click', () => {
+  setPaintTool(paintTool === 'eraser' ? 'none' : 'eraser')
+})
+document.getElementById('paintSize')!.addEventListener('input', (e) => {
+  document.getElementById('paintSizeVal')!.textContent = String(
+    (e.target as HTMLInputElement).value
+  )
+})
+document.getElementById('paintOpacity')!.addEventListener('input', (e) => {
+  document.getElementById('paintOpacityVal')!.textContent = Number(
+    (e.target as HTMLInputElement).value
+  ).toFixed(2)
+})
+document.getElementById('btnPaintUndo')!.addEventListener('click', () => {
+  const slot = texPanel.selectedSlot
+  if (paintLayers.undo(slot)) {
+    viewer.setSlotPaintTexture(slot, paintLayers.getTexture(slot))
+    texPanel.requestDraw()
+  }
+})
+document.getElementById('btnPaintClear')!.addEventListener('click', () => {
+  const slot = texPanel.selectedSlot
+  const { w, h } = paintLayerSize(slot)
+  paintLayers.ensure(slot, w, h)
+  paintLayers.clearSlot(slot)
+  viewer.setSlotPaintTexture(slot, paintLayers.getTexture(slot))
+  texPanel.requestDraw()
+})
+document.getElementById('btnPaintExport')!.addEventListener('click', async () => {
+  const slot = texPanel.selectedSlot
+  const canvas = paintLayers.getCanvas(slot)
+  if (!canvas || !paintLayers.hasContent(slot)) {
+    log('No hay pintura en este slot', 'warn')
+    return
+  }
+  const path = await api.savePngPath(`paint_slot${slot}.png`)
+  if (!path) return
+  const buf = await texPanel.imageToPngBuffer(canvas)
+  await api.writeFile(path, buf)
+  log(`Capa de pintura exportada: ${path}`, 'ok')
+})
+
+{
+  const divider = document.querySelector('.vp-compare-divider') as HTMLElement
+  let dragging = false
+  divider.addEventListener('pointerdown', (e) => {
+    if (!viewer.getCompareActive()) return
+    dragging = true
+    divider.setPointerCapture(e.pointerId)
+    e.preventDefault()
+  })
+  divider.addEventListener('pointermove', (e) => {
+    if (!dragging) return
+    const wrap = document.querySelector('.viewport-wrap') as HTMLElement
+    const rect = wrap.getBoundingClientRect()
+    compareSplit = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
+    viewer.compareSplit = compareSplit
+    texPanel.compareSplit = compareSplit
+    syncCompareDivider()
+    texPanel.requestDraw()
+  })
+  divider.addEventListener('pointerup', () => {
+    dragging = false
+  })
+}
 document.getElementById('speed')!.addEventListener('input', (e) => {
   const v = Number((e.target as HTMLInputElement).value)
   viewer.speed = v
@@ -1366,6 +1604,18 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Escape') {
     texPanel.clearPin()
+    setPaintTool('none')
+    return
+  }
+  if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z') && !e.shiftKey) {
+    const tag = (e.target as HTMLElement).tagName
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+    e.preventDefault()
+    const slot = texPanel.selectedSlot
+    if (paintLayers.undo(slot)) {
+      viewer.setSlotPaintTexture(slot, paintLayers.getTexture(slot))
+      texPanel.requestDraw()
+    }
     return
   }
   if (e.key === 'r' || e.key === 'R') {
@@ -1401,6 +1651,18 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'v' || e.key === 'V') {
     e.preventDefault()
     void toggleViewMode()
+    return
+  }
+  if (e.key === 'c' || e.key === 'C') {
+    e.preventDefault()
+    if (!canCompare()) return
+    setCompareActive(!viewer.getCompareActive())
+    return
+  }
+  if (e.key === 'b' || e.key === 'B') {
+    e.preventDefault()
+    if (e.shiftKey) setPaintTool(paintTool === 'eraser' ? 'none' : 'eraser')
+    else setPaintTool(paintTool === 'brush' ? 'none' : 'brush')
   }
 })
 window.addEventListener('resize', () => {
@@ -1504,10 +1766,19 @@ document.getElementById('exDo')!.addEventListener('click', async () => {
     const slots = texPanel.getSlots()
     if (slots.some((s) => !s.pngPath || !s.image)) throw new Error('Falta textura en algún slot.')
 
+    const includePaint = (document.getElementById('chkPaintInExport') as HTMLInputElement)
+      .checked
     const exportSlots: Array<{ slotIndex: number; pngPath: string; hasAlpha: boolean }> = []
     for (const s of slots) {
       let pngPath = s.pngPath!
-      if (s.sourceExt !== 'png') {
+      const flat =
+        includePaint && paintLayers.hasContent(s.index)
+          ? paintLayers.flattenOnto(s.image!, s.index)
+          : null
+      if (flat) {
+        const buf = await texPanel.imageToPngBuffer(flat)
+        pngPath = await api.writeTempPng(`slot${s.index}_${skinName}_paint.png`, buf)
+      } else if (s.sourceExt !== 'png') {
         const buf = await texPanel.imageToPngBuffer(s.image!)
         pngPath = await api.writeTempPng(`slot${s.index}_${skinName}.png`, buf)
       }

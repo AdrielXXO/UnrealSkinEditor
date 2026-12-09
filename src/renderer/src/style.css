@@ -783,6 +783,54 @@ label.tool-toggle:hover {
   border-right: 0;
 }
 
+.vp-compare-ui {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.vp-compare-ui[hidden] {
+  display: none;
+}
+
+.vp-compare-label {
+  position: absolute;
+  top: 8px;
+  font-size: 11px;
+  color: var(--text-2);
+  pointer-events: none;
+}
+
+.vp-compare-label.left {
+  left: 10px;
+}
+
+.vp-compare-label.right {
+  right: 10px;
+}
+
+.vp-compare-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  margin-left: -4px;
+  cursor: ew-resize;
+  pointer-events: auto;
+  z-index: 2;
+}
+
+.vp-compare-divider::before {
+  content: '';
+  position: absolute;
+  left: 3.5px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--accent-line);
+}
+
 .vp-overlay {
   position: absolute;
   top: 8px;

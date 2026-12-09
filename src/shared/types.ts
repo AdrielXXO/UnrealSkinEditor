@@ -61,6 +61,7 @@ export const DEFAULT_LAYOUT: LayoutConfig = {
     mesh: true,
     tex: true,
     uv: true,
+    paint: true,
     marker: true,
     export: false
   }

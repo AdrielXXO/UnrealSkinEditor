@@ -18,7 +18,7 @@ import {
 } from '@shared/types'
 
 const CONFIG_FILE = 'config.json'
-const SECTION_KEYS = ['mesh', 'tex', 'uv', 'marker', 'export'] as const
+const SECTION_KEYS = ['mesh', 'tex', 'uv', 'paint', 'marker', 'export'] as const
 
 function configPath(): string {
   return path.join(app.getPath('userData'), CONFIG_FILE)

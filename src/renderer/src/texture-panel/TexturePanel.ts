@@ -1,5 +1,6 @@
 import type { MeshData, MeshTriangleData } from '@shared/types'
 import { bindFileDropZone } from '../fileDrop'
+import type { PaintTool } from '../paint/PaintLayers'
 import { decodeTga } from './tga'
 
 export type SlotImage = HTMLImageElement | HTMLCanvasElement
@@ -68,6 +69,12 @@ export class TexturePanel {
   private hoverUv: { u: number; v: number } | null = null
   private drawQueued = false
   globalOriginalsHidden = false
+  compareActive = false
+  compareSplit = 0.5
+  paintTool: PaintTool = 'none'
+  private draggingSplit = false
+  private painting = false
+  private panning = false
 
   onSlotChange?: (slot: number) => void
   onDropTexture?: (slot: number, filePath: string, fileCount: number) => void
@@ -76,6 +83,11 @@ export class TexturePanel {
   getPathForFile?: (file: File) => string
   onUvHover?: (uv: { u: number; v: number } | null) => void
   onUvPin?: (uv: { u: number; v: number } | null) => void
+  getPaintCanvas?: (slot: number) => HTMLCanvasElement | null
+  onCompareSplit?: (split: number) => void
+  onPaintStrokeBegin?: (slot: number, u: number, v: number) => void
+  onPaintStrokeMove?: (slot: number, u: number, v: number) => void
+  onPaintStrokeEnd?: (slot: number) => void
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
@@ -386,20 +398,51 @@ export class TexturePanel {
     return { u, v }
   }
 
+  canCompareSelected(): boolean {
+    const s = this.slots.get(this.selectedSlot)
+    return !!(s?.original && s.image)
+  }
+
   draw(): void {
     const w = this.canvas.clientWidth
     const h = this.canvas.clientHeight
     this.ctx.clearRect(0, 0, w, h)
     this.drawChecker(w, h)
 
+    const slot = this.slots.get(this.selectedSlot)
     const img = this.getDisplayImage()
     const { x, y, dw, dh } = this.imageRect()
     const css = getComputedStyle(document.documentElement)
     const emptyFill = css.getPropertyValue('--uv-empty').trim() || '#23262A'
     const textColor = css.getPropertyValue('--text').trim() || '#D6D9DD'
+    const accent = css.getPropertyValue('--accent-line').trim() || '#6cf'
+    const text2 = css.getPropertyValue('--text-2').trim() || '#9aa'
 
-    if (img) {
-      this.ctx.imageSmoothingEnabled = false
+    this.ctx.imageSmoothingEnabled = false
+    const comparing = this.compareActive && !!slot?.original && !!slot.image
+    if (comparing) {
+      const splitX = x + dw * this.compareSplit
+      this.ctx.save()
+      this.ctx.beginPath()
+      this.ctx.rect(x, y, Math.max(0, splitX - x), dh)
+      this.ctx.clip()
+      this.ctx.drawImage(slot!.original!.image, x, y, dw, dh)
+      this.ctx.restore()
+      this.ctx.save()
+      this.ctx.beginPath()
+      this.ctx.rect(splitX, y, Math.max(0, x + dw - splitX), dh)
+      this.ctx.clip()
+      this.ctx.drawImage(slot!.image!, x, y, dw, dh)
+      this.ctx.restore()
+      this.ctx.fillStyle = accent
+      this.ctx.fillRect(splitX - 0.5, y, 1, dh)
+      this.ctx.fillStyle = text2
+      this.ctx.font = '500 11px Inter, Segoe UI, sans-serif'
+      this.ctx.textAlign = 'left'
+      this.ctx.fillText('Original', x + 6, y + 14)
+      this.ctx.textAlign = 'right'
+      this.ctx.fillText('Mía', x + dw - 6, y + 14)
+    } else if (img) {
       this.ctx.drawImage(img, x, y, dw, dh)
     } else {
       this.ctx.fillStyle = emptyFill
@@ -410,6 +453,11 @@ export class TexturePanel {
       this.ctx.font = '500 20px Inter, Segoe UI, sans-serif'
       this.ctx.textAlign = 'center'
       this.ctx.fillText(`Slot ${this.selectedSlot}`, x + dw / 2, y + dh / 2)
+    }
+
+    const paint = this.getPaintCanvas?.(this.selectedSlot)
+    if (paint) {
+      this.ctx.drawImage(paint, x, y, dw, dh)
     }
 
     if (this.showUv) {
@@ -450,6 +498,14 @@ export class TexturePanel {
     this.ctx.stroke()
   }
 
+  private nearCompareDivider(clientX: number): boolean {
+    if (!this.compareActive || !this.canCompareSelected()) return false
+    const rect = this.canvas.getBoundingClientRect()
+    const { x, dw } = this.imageRect()
+    const splitX = rect.left + x + dw * this.compareSplit
+    return Math.abs(clientX - splitX) <= 4
+  }
+
   private bindCanvas(): void {
     this.canvas.addEventListener('wheel', (e) => {
       e.preventDefault()
@@ -458,20 +514,57 @@ export class TexturePanel {
       this.requestDraw()
     })
     this.canvas.addEventListener('pointerdown', (e) => {
-      this.dragging = true
       this.lastX = e.clientX
       this.lastY = e.clientY
       this.downX = e.clientX
       this.downY = e.clientY
-      this.canvas.setPointerCapture(e.pointerId)
+      if (e.button === 0 && this.nearCompareDivider(e.clientX)) {
+        this.draggingSplit = true
+        this.canvas.setPointerCapture(e.pointerId)
+        return
+      }
+      if (this.paintTool !== 'none' && e.button === 0) {
+        const uv = this.clientToUv(e.clientX, e.clientY)
+        if (uv) {
+          this.painting = true
+          this.onPaintStrokeBegin?.(this.selectedSlot, uv.u / 256, uv.v / 256)
+          this.canvas.setPointerCapture(e.pointerId)
+        }
+        return
+      }
+      const allowPan =
+        this.paintTool === 'none' || e.button === 1 || e.button === 2
+      if (allowPan) {
+        this.dragging = true
+        this.panning = true
+        this.canvas.setPointerCapture(e.pointerId)
+      }
     })
     this.canvas.addEventListener('pointermove', (e) => {
       const uv = this.clientToUv(e.clientX, e.clientY)
       this.hoverUv = uv
       this.onUvHover?.(uv)
-      this.requestDraw()
 
-      if (!this.dragging) return
+      if (this.draggingSplit) {
+        const rect = this.canvas.getBoundingClientRect()
+        const { x, dw } = this.imageRect()
+        if (dw > 0) {
+          const split = Math.min(1, Math.max(0, (e.clientX - rect.left - x) / dw))
+          this.compareSplit = split
+          this.onCompareSplit?.(split)
+        }
+        this.requestDraw()
+        return
+      }
+
+      if (this.painting) {
+        if (uv) this.onPaintStrokeMove?.(this.selectedSlot, uv.u / 256, uv.v / 256)
+        this.requestDraw()
+        return
+      }
+
+      this.requestDraw()
+      if (!this.dragging || !this.panning) return
       this.panX += e.clientX - this.lastX
       this.panY += e.clientY - this.lastY
       this.lastX = e.clientX
@@ -479,8 +572,20 @@ export class TexturePanel {
       this.requestDraw()
     })
     this.canvas.addEventListener('pointerup', (e) => {
+      if (this.draggingSplit) {
+        this.draggingSplit = false
+        return
+      }
+      if (this.painting) {
+        this.painting = false
+        this.onPaintStrokeEnd?.(this.selectedSlot)
+        this.requestDraw()
+        return
+      }
       const wasDragging = this.dragging
       this.dragging = false
+      this.panning = false
+      if (this.paintTool !== 'none') return
       if (!wasDragging || e.button !== 0) return
       const dist = Math.hypot(e.clientX - this.downX, e.clientY - this.downY)
       if (dist >= 4) return
@@ -506,6 +611,9 @@ export class TexturePanel {
       this.hoverUv = null
       this.onUvHover?.(null)
       this.requestDraw()
+    })
+    this.canvas.addEventListener('contextmenu', (e) => {
+      if (this.paintTool !== 'none') e.preventDefault()
     })
   }
 
