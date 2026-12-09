@@ -1,0 +1,20 @@
+appId: com.adrielgalati.unrealskineditor
+productName: Unreal Skin Editor
+asar: true
+directories:
+  output: Build-Windows
+  buildResources: build
+files:
+  - out/**/*
+  - package.json
+  - '!**/*.map'
+win:
+  target:
+    - target: portable
+      arch:
+        - x64
+  icon: build/icon.ico
+  artifactName: UnrealSkinEditor-${version}-portable.${ext}
+portable:
+  artifactName: UnrealSkinEditor-${version}-portable.${ext}
+publish: null

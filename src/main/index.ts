@@ -21,6 +21,9 @@ import { stopWatcher, watchTextureFile } from './watcher'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
+// Misma carpeta userData en dev y en el portable (productName no la cambia).
+app.setName('unreal-skin-editor')
+
 let mainWindow: BrowserWindow | null = null
 let config = loadConfig()
 setI18nLanguage(config.language)

@@ -3,6 +3,7 @@ out/
 dist/
 release/
 tmp/
+Build-Windows/
 *.log
 .DS_Store
 Thumbs.db

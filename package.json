@@ -12,7 +12,8 @@
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "preview": "electron-vite preview",
-    "postinstall": "node node_modules/electron/install.js"
+    "postinstall": "node node_modules/electron/install.js",
+    "dist:win": "npm run typecheck && npm run build && electron-builder --win portable --publish never"
   },
   "dependencies": {
     "@fontsource/inter": "^5.3.1",
@@ -28,6 +29,7 @@
     "@types/three": "^0.187.0",
     "@types/ws": "^8.18.2",
     "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "typescript": "^5.8.2",
     "vite": "^6.2.2"
