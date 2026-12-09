@@ -1,4 +1,4 @@
-/** Same rules as ToolsModding/gen-skin-package.ps1 Sanitize-Name. */
+/** Misma regla que Sanitize-Name en ToolsModding/gen-skin-package.ps1. */
 export function sanitizeSkinName(base: string): string {
   let n = base.replace(/[^A-Za-z0-9_]/g, '')
   if (n === '') n = 'Skin'
@@ -6,7 +6,7 @@ export function sanitizeSkinName(base: string): string {
   return n
 }
 
-/** Same rules as ToolsModding/gen-skin-package.ps1 Pretty-Desc. */
+/** Misma regla que Pretty-Desc en ToolsModding/gen-skin-package.ps1. */
 export function prettyDesc(base: string): string {
   const t = base.trim()
   if (/\s/.test(t)) return t

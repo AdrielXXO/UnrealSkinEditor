@@ -115,7 +115,7 @@ export async function resolveSlotTextures(
         const fromObj = paletteFromObject(obj)
         if (fromObj) return fromObj
       } catch {
-        /* fall through */
+        // sin paleta usable en el objeto: probar por objectName
       }
     }
     if (typeof obj.objectName === 'string') {

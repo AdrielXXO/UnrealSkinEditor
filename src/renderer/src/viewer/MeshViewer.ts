@@ -1108,10 +1108,7 @@ export class MeshViewer {
     this.applyFrame(this.currentFrame())
   }
 
-  /**
-   * Captura offscreen del mesh (ignora comparar; en triple usa Frente).
-   * Restaura background, grilla, marcadores, RT y scissor siempre.
-   */
+  /** Captura offscreen (sin comparar; en triple usa la cámara Frente). Restaura estado en finally. */
   renderToCanvas(opts: {
     width: number
     height: number
@@ -1524,7 +1521,7 @@ export class MeshViewer {
     try {
       this.canvas.releasePointerCapture(e.pointerId)
     } catch {
-      /* ignore */
+      // el pointer ya no está capturado
     }
   }
 
@@ -1646,7 +1643,7 @@ export class MeshViewer {
     try {
       this.canvas.releasePointerCapture(e.pointerId)
     } catch {
-      /* ignore */
+      // el pointer ya no está capturado
     }
     this.updateCursor()
     this.emitHoverAt(e.clientX, e.clientY)
