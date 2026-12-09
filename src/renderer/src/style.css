@@ -1608,6 +1608,63 @@ label.tool-toggle:hover {
   text-align: right;
 }
 
+.status .st-remote {
+  gap: 6px;
+  padding: 0 8px;
+  border-right: 1px solid var(--border);
+}
+
+.remote-body {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+#remoteQr {
+  width: 160px;
+  height: 160px;
+  flex: none;
+  image-rendering: pixelated;
+  background: #fff;
+}
+
+#remoteQr[hidden] {
+  display: none;
+}
+
+.remote-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.remote-label,
+.remote-clients,
+.remote-url-empty {
+  font-size: var(--fs-label);
+  color: var(--text-2);
+}
+
+.remote-url-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.remote-url-row {
+  display: flex;
+  gap: 4px;
+}
+
+.remote-url-row input {
+  flex: 1;
+  min-width: 0;
+  font-family: Consolas, 'Courier New', monospace;
+  font-size: var(--fs-label);
+}
+
 .hidden {
   display: none !important;
 }

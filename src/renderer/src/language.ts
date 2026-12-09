@@ -1,10 +1,8 @@
 import { LANGUAGES, type Language } from '@shared/types'
-import {
-  getI18nLanguage,
-  setI18nLanguage,
-  t,
-  type I18nKey
-} from '@shared/i18n'
+import { setI18nLanguage } from '@shared/i18n'
+import { applyStaticI18n } from './i18nDom'
+
+export { applyStaticI18n } from './i18nDom'
 
 const api = window.skinEditor
 
@@ -21,23 +19,6 @@ function syncMenuItems(lang: Language): void {
 
 export function getLanguage(): Language {
   return current
-}
-
-export function applyStaticI18n(): void {
-  for (const el of document.querySelectorAll<HTMLElement>('[data-i18n]')) {
-    el.textContent = t(el.dataset.i18n as I18nKey)
-  }
-  for (const el of document.querySelectorAll<HTMLElement>('[data-i18n-title]')) {
-    el.title = t(el.dataset.i18nTitle as I18nKey)
-  }
-  for (const el of document.querySelectorAll<HTMLElement>('[data-i18n-aria]')) {
-    el.setAttribute('aria-label', t(el.dataset.i18nAria as I18nKey))
-  }
-  for (const el of document.querySelectorAll<HTMLInputElement>('[data-i18n-placeholder]')) {
-    el.placeholder = t(el.dataset.i18nPlaceholder as I18nKey)
-  }
-  document.title = t('app.title')
-  document.documentElement.lang = getI18nLanguage()
 }
 
 export async function setLanguage(

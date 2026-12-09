@@ -76,6 +76,24 @@ export interface SkinProject {
   export: SkinProjectExport
 }
 
+export interface RemoteConfig {
+  enabled: boolean
+  port: number
+  token: string
+}
+
+export interface RemoteStatus {
+  enabled: boolean
+  running: boolean
+  port: number
+  urls: string[]
+  qrDataUrl: string
+  clients: number
+  error: string | null
+}
+
+export const DEFAULT_REMOTE_PORT = 5174
+
 export interface AppConfig {
   gameDir: string
   lastExportDir: string | null
@@ -89,6 +107,7 @@ export interface AppConfig {
   viewMode: ViewMode
   recentProjects: string[]
   layout: LayoutConfig
+  remote: RemoteConfig
 }
 
 export const DEFAULT_LAYOUT: LayoutConfig = {

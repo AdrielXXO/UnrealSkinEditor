@@ -1,0 +1,180 @@
+/* Visor remoto (celular/tablet) */
+html.remote,
+html.remote body,
+html.remote #app {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  height: 100dvh;
+  overscroll-behavior: none;
+}
+
+html.remote body {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.remote-layout {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg);
+}
+
+.remote-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: env(safe-area-inset-top) calc(8px + env(safe-area-inset-right)) 0
+    calc(8px + env(safe-area-inset-left));
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+
+.remote-bar .grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.remote-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-label);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.remote-badge.err {
+  color: var(--danger);
+}
+
+.remote-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.remote-layout .viewport-wrap {
+  flex: 1 1 0;
+  min-height: 0;
+  background: var(--vp);
+  touch-action: none;
+  margin: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+
+.remote-layout #viewport {
+  touch-action: none;
+}
+
+.remote-layout .vp-overlay {
+  flex-wrap: wrap;
+  max-width: calc(100% - 16px);
+}
+
+.remote-layout .vp-hint {
+  max-width: 60%;
+}
+
+.remote-waiting {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  text-align: center;
+  color: var(--text-2);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.remote-waiting[hidden] {
+  display: none;
+}
+
+.remote-more {
+  flex: none;
+  display: grid;
+  gap: 6px;
+  max-height: 40dvh;
+  overflow: auto;
+  padding: 8px calc(12px + env(safe-area-inset-right)) 8px calc(12px + env(safe-area-inset-left));
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+}
+
+.remote-more[hidden] {
+  display: none;
+}
+
+.remote-layout .transport {
+  height: auto;
+  min-height: 40px;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px calc(8px + env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom))
+    calc(8px + env(safe-area-inset-left));
+}
+
+.remote-layout.tools-hidden .vp-overlay,
+.remote-layout.tools-hidden .vp-hint,
+.remote-layout.tools-hidden #vpInfo,
+.remote-layout.tools-hidden .remote-more {
+  display: none !important;
+}
+
+@media (max-width: 640px) {
+  .remote-layout .vp-overlay.right {
+    top: calc(16px + var(--h-ctrl-lg));
+    left: 8px;
+    right: auto;
+  }
+
+  .remote-layout .transport .frame-slider-wrap {
+    order: -1;
+    flex: 1 1 100%;
+  }
+
+  .remote-layout .transport .sep {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .remote-layout {
+    --h-ctrl: 40px;
+    --h-ctrl-lg: 40px;
+    --fs-body: 14px;
+    --fs-label: 12px;
+  }
+
+  .remote-layout svg.i {
+    width: 18px;
+    height: 18px;
+  }
+
+  .remote-layout input[type='range'] {
+    height: 32px;
+  }
+
+  .remote-layout input[type='range']::-webkit-slider-thumb {
+    width: 18px;
+    height: 24px;
+    margin-top: -11px;
+  }
+
+  .remote-layout input[type='checkbox'] {
+    width: 20px;
+    height: 20px;
+  }
+}

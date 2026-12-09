@@ -259,9 +259,13 @@ export class MeshViewer {
   onFrame?: (frame: number, total: number) => void
   onShaderFailure?: (msg: string) => void
 
-  constructor(private canvas: HTMLCanvasElement) {
+  constructor(
+    private canvas: HTMLCanvasElement,
+    opts?: { maxPixelRatio?: number }
+  ) {
+    const maxPixelRatio = opts?.maxPixelRatio ?? 2
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, maxPixelRatio))
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.debug.checkShaderErrors = true
     this.renderer.debug.onShaderError = () => this.handleShaderError()
@@ -1677,6 +1681,10 @@ export class MeshViewer {
     const max = this.tripleDistDefault * 8
     this.tripleDist = Math.min(max, Math.max(min, this.tripleDist * factor))
     this.placeTripleCameras()
+  }
+
+  rollBy(angle: number): void {
+    this.rollCamera(angle)
   }
 
   private rollCamera(angle: number): void {

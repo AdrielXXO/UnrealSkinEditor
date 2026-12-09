@@ -5,6 +5,7 @@ import { assertOutsideGameDir } from './assertOutsideGameDir'
 import {
   DEFAULT_GAME_DIR,
   DEFAULT_LAYOUT,
+  DEFAULT_REMOTE_PORT,
   LANGUAGES,
   LIGHTING_MODES,
   MARKER_MODES,
@@ -15,6 +16,7 @@ import {
   type LayoutConfig,
   type LightingMode,
   type MarkerMode,
+  type RemoteConfig,
   type UiTheme,
   type ViewMode
 } from '@shared/types'
@@ -99,6 +101,24 @@ function parseLayout(v: unknown): LayoutConfig {
   }
 }
 
+function parseRemote(v: unknown): RemoteConfig {
+  const src = v && typeof v === 'object' ? (v as Partial<RemoteConfig>) : {}
+  const portRaw = typeof src.port === 'number' ? src.port : Number(src.port)
+  const port =
+    Number.isInteger(portRaw) && portRaw >= 1024 && portRaw <= 65535
+      ? portRaw
+      : DEFAULT_REMOTE_PORT
+  const token =
+    typeof src.token === 'string' && /^[0-9a-f]{32}$/i.test(src.token)
+      ? src.token.toLowerCase()
+      : ''
+  return {
+    enabled: typeof src.enabled === 'boolean' ? src.enabled : true,
+    port,
+    token
+  }
+}
+
 export function loadConfig(): AppConfig {
   const defaults: AppConfig = {
     gameDir: DEFAULT_GAME_DIR,
@@ -112,7 +132,8 @@ export function loadConfig(): AppConfig {
     markerRadius: 3,
     viewMode: 'single',
     recentProjects: [],
-    layout: { ...DEFAULT_LAYOUT, sections: { ...DEFAULT_LAYOUT.sections } }
+    layout: { ...DEFAULT_LAYOUT, sections: { ...DEFAULT_LAYOUT.sections } },
+    remote: { enabled: true, port: DEFAULT_REMOTE_PORT, token: '' }
   }
   try {
     const raw = fs.readFileSync(configPath(), 'utf8')
@@ -132,7 +153,8 @@ export function loadConfig(): AppConfig {
       markerRadius: parseMarkerRadius(parsed.markerRadius),
       viewMode: parseViewMode(parsed.viewMode),
       recentProjects: parseRecentProjects(parsed.recentProjects),
-      layout: parseLayout(parsed.layout)
+      layout: parseLayout(parsed.layout),
+      remote: parseRemote(parsed.remote)
     }
   } catch {
     return defaults

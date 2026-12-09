@@ -1,12 +1,20 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { AppConfig, ExportSkinRequest, SkinProject } from '@shared/types'
+import type { AppConfig, ExportSkinRequest, RemoteStatus, SkinProject } from '@shared/types'
 import { setI18nLanguage, t } from '@shared/i18n'
 import { assertOutsideGameDir } from './assertOutsideGameDir'
 import { loadConfig, saveConfig } from './config'
 import { exportSkinPackage } from './exportSkin'
+import {
+  getRemoteStatus,
+  notifyPrefsChanged,
+  regenerateRemoteToken,
+  startRemoteServer,
+  stopRemoteServer
+} from './remoteServer'
 import { readPackageBuffer, scanSystemPackages } from './scanPackages'
 import { stopWatcher, watchTextureFile } from './watcher'
 
@@ -15,6 +23,24 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 let mainWindow: BrowserWindow | null = null
 let config = loadConfig()
 setI18nLanguage(config.language)
+if (!config.remote.token) {
+  config = { ...config, remote: { ...config.remote, token: crypto.randomBytes(16).toString('hex') } }
+  try {
+    saveConfig(config)
+  } catch {
+    // se reintenta al próximo guardado
+  }
+}
+
+function onRemoteStatus(status: RemoteStatus): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('remote:status', status)
+  }
+}
+
+function startRemote(): Promise<RemoteStatus> {
+  return startRemoteServer({ getConfig: () => config, onStatusChange: onRemoteStatus })
+}
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -74,10 +100,36 @@ function registerIpc(): void {
   ipcMain.handle('config:get', () => config)
 
   ipcMain.handle('config:set', (_e, partial: Partial<AppConfig>) => {
-    config = { ...config, ...partial }
-    if (partial.language) setI18nLanguage(config.language)
+    const { remote: _ignored, ...rest } = partial ?? {}
+    config = { ...config, ...rest }
+    if (rest.language) setI18nLanguage(config.language)
     saveConfig(config)
+    if (rest.language || rest.uiTheme) notifyPrefsChanged()
     return config
+  })
+
+  ipcMain.handle('remote:getStatus', () => getRemoteStatus())
+
+  ipcMain.handle('remote:setEnabled', async (_e, on: boolean) => {
+    const enabled = !!on
+    config = { ...config, remote: { ...config.remote, enabled } }
+    saveConfig(config)
+    return enabled ? startRemote() : stopRemoteServer()
+  })
+
+  ipcMain.handle('remote:regenerateToken', async () => {
+    const saveToken = (token: string): void => {
+      config = { ...config, remote: { ...config.remote, token } }
+      saveConfig(config)
+    }
+    const before = config.remote.token
+    const status = await regenerateRemoteToken(saveToken)
+    // sin servidor iniciado nunca, regenerateRemoteToken no toca el token
+    if (config.remote.token === before) {
+      saveToken(crypto.randomBytes(16).toString('hex'))
+      return getRemoteStatus()
+    }
+    return status
   })
 
   ipcMain.handle('dialog:chooseGameDir', async () => {
@@ -291,6 +343,7 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(null)
   registerIpc()
   createWindow()
+  if (config.remote.enabled) void startRemote()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
@@ -298,5 +351,10 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
   stopWatcher()
+  void stopRemoteServer()
   if (process.platform !== 'darwin') app.quit()
+})
+
+app.on('before-quit', () => {
+  void stopRemoteServer()
 })

@@ -5,6 +5,7 @@ import type {
   ExportSkinResult,
   Language,
   PackageScanResult,
+  RemoteStatus,
   SkinProject,
   WatcherEvent
 } from '@shared/types'
@@ -45,6 +46,10 @@ export interface SkinEditorApi {
   getDesktop: () => Promise<string>
   getUserData: () => Promise<string>
   getPathForFile: (file: File) => string
+  remoteGetStatus: () => Promise<RemoteStatus>
+  remoteSetEnabled: (on: boolean) => Promise<RemoteStatus>
+  remoteRegenerateToken: () => Promise<RemoteStatus>
+  onRemoteStatus: (cb: (status: RemoteStatus) => void) => () => void
 }
 
 const api: SkinEditorApi = {
@@ -94,6 +99,14 @@ const api: SkinEditorApi = {
     } catch {
       return ''
     }
+  },
+  remoteGetStatus: () => ipcRenderer.invoke('remote:getStatus'),
+  remoteSetEnabled: (on) => ipcRenderer.invoke('remote:setEnabled', on),
+  remoteRegenerateToken: () => ipcRenderer.invoke('remote:regenerateToken'),
+  onRemoteStatus: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, status: RemoteStatus): void => cb(status)
+    ipcRenderer.on('remote:status', handler)
+    return () => ipcRenderer.removeListener('remote:status', handler)
   }
 }
 

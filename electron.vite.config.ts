@@ -29,6 +29,14 @@ export default defineConfig({
         '@shared': resolve(root, 'src/shared'),
         '@upr': upr
       }
+    },
+    build: {
+      rollupOptions: {
+        input: {
+          index: resolve(root, 'src/renderer/index.html'),
+          remote: resolve(root, 'src/renderer/remote.html')
+        }
+      }
     }
   }
 })

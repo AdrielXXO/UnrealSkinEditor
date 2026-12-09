@@ -6,6 +6,7 @@ import type {
   LightingMode,
   MeshData,
   PackageScanResult,
+  RemoteStatus,
   SkinProject,
   SkinProjectExport,
   UiTheme,
@@ -34,6 +35,7 @@ import {
   initLanguageMenu,
   onLanguageChange
 } from './language'
+import { transportHtml, viewportWrapHtml } from './ui/viewportHtml'
 
 const api = window.skinEditor
 const app = document.getElementById('app')!
@@ -50,6 +52,7 @@ app.innerHTML =
       <div class="menu-panel" role="menu">
         <button type="button" class="menu-item" role="menuitemcheckbox" data-action="toggle-explorer" aria-checked="true" data-i18n="menu.explorer">Explorer</button>
         <button type="button" class="menu-item" role="menuitemcheckbox" data-action="toggle-inspector" aria-checked="true" data-i18n="menu.inspector">Inspector</button>
+        <button type="button" class="menu-item" role="menuitem" id="menuRemoteView" data-i18n="menu.view.remote">View on phone…</button>
         <div class="menu-sep"></div>
         <button type="button" class="menu-item" role="menuitem" data-action="toggle-log" data-i18n="menu.showLog">Show log</button>
         <button type="button" class="menu-item" role="menuitem" data-action="reset-layout" data-i18n="menu.resetLayout">Reset layout</button>
@@ -113,74 +116,8 @@ app.innerHTML =
   <div class="splitter splitter-left" title="Drag · double-click to reset" data-i18n-title="panel.splitter"></div>
 
   <main class="center">
-    <div class="viewport-wrap">
-      <canvas id="viewport"></canvas>
-      <div class="drop-hint vp-drop-hint"></div>
-      <div class="vp-view-labels" hidden>
-        <div class="vp-view-label" data-i18n="viewer.front">Front</div>
-        <div class="vp-view-label" data-i18n="viewer.side">Side</div>
-        <div class="vp-view-label" data-i18n="viewer.back">Back</div>
-      </div>
-      <div class="vp-compare-ui" hidden>
-        <div class="vp-compare-label left" data-i18n="viewer.original">Original</div>
-        <div class="vp-compare-label right" data-i18n="viewer.mine">Mine</div>
-        <div class="vp-compare-divider" title="Drag divider" data-i18n-title="viewer.dragDivider"></div>
-      </div>
-      <div class="vp-overlay left">
-        <button id="btnReset" type="button" class="ib lg" title="Reset view (R)" data-i18n-title="viewer.reset">${icon('reset')}</button>
-        <button id="btnAutoRot" type="button" class="ib lg" title="Auto-rotate" data-i18n-title="viewer.autoRotate">${icon('rot')}</button>
-        <button id="btnViewMode" type="button" class="ib lg" title="3-angle view (V)" data-i18n-title="viewer.tripleView">${icon('cols3')}</button>
-        <span class="sep"></span>
-        <button id="btnScreenshot" type="button" class="ib lg" title="PNG capture (F9)" data-i18n-title="viewer.capture" disabled>${icon('camera')}</button>
-        <button id="btnTurntable" type="button" class="ib lg" title="Record GIF (animation)" aria-label="Record GIF (animation)" data-i18n-title="viewer.turntable" data-i18n-aria="viewer.turntable" disabled>${icon('gif')}</button>
-        <span class="sep"></span>
-        <label class="tool-toggle ib" title="Wireframe" data-i18n-title="viewer.wireframe"><input id="chkWire" type="checkbox" />${icon('wire')}</label>
-        <label class="tool-toggle ib" title="Grid" data-i18n-title="viewer.grid"><input id="chkGrid" type="checkbox" checked />${icon('grid')}</label>
-        <label class="tool-toggle ib" title="Background" data-i18n-title="viewer.background">${icon('bg')}<input id="bgColor" type="color" value="#000000" /></label>
-      </div>
-      <div class="vp-overlay right">
-        <label class="field"><span data-i18n="viewer.lighting">Lighting</span>
-          <select id="lightMode">
-            <option value="matte" data-i18n="lighting.matte">No shine (matte)</option>
-            <option value="shiny" data-i18n="lighting.shiny">Shiny</option>
-            <option value="unlit" data-i18n="lighting.unlit">Unlit (pure texture)</option>
-          </select>
-        </label>
-        <label class="field"><span data-i18n="viewer.filter">Filter</span>
-          <select id="texFilter">
-            <option value="soft" data-i18n="filter.soft">Smooth</option>
-            <option value="pixel" data-i18n="filter.pixel">Pixelated</option>
-          </select>
-        </label>
-        <span class="sep"></span>
-        <button id="btnCompare" type="button" class="ib" title="Compare original / mine (C)" data-i18n-title="viewer.compare" disabled>${icon('compare')}</button>
-        <label class="tool-toggle with-text" title="UV→3D marker" data-i18n-title="viewer.markerTitle"><input id="chkUvMarker" type="checkbox" checked />${icon('pin')} <span data-i18n="viewer.marker">Marker</span></label>
-      </div>
-      <div class="vp-hint" title="Q/E tilt · Ctrl+drag tilt · Alt+drag camera (while painting) · R reset" data-i18n-title="viewer.hint"><kbd>Q</kbd> <kbd>E</kbd> <span data-i18n="viewer.hintTilt">tilt</span> · <kbd>Ctrl</kbd>+<span data-i18n="viewer.hintDragTilt">drag tilt</span> · <kbd>Alt</kbd>+<span data-i18n="viewer.hintDragCamera">drag camera (while painting)</span> · <kbd>R</kbd> <span data-i18n="viewer.hintReset">reset</span></div>
-      <div id="vpInfo">-</div>
-    </div>
-    <div class="transport">
-      <button id="btnStepBack" type="button" class="ib" title="Previous frame (,)" aria-label="Previous frame (,)" data-i18n-title="transport.previous" data-i18n-aria="transport.previous">${icon('stepback')}</button>
-      <button id="btnPlay" type="button" class="ib" title="Pause (Space)" aria-label="Pause (Space)">${icon('pause')}</button>
-      <button id="btnStepFwd" type="button" class="ib" title="Next frame (.)" aria-label="Next frame (.)" data-i18n-title="transport.next" data-i18n-aria="transport.next">${icon('stepfwd')}</button>
-      <span class="sep"></span>
-      <button id="btnMarkA" type="button" class="ib" title="Mark range start ([)" data-i18n-title="transport.markStart">A</button>
-      <button id="btnMarkB" type="button" class="ib" title="Mark range end (])" data-i18n-title="transport.markEnd">B</button>
-      <button id="btnClearAB" type="button" class="ib" title="Clear range (\)" data-i18n-title="transport.clearRange">×</button>
-      <span class="sep"></span>
-      <div class="frame-slider-wrap">
-        <div class="ab-range" hidden></div>
-        <input id="frameSlider" type="range" min="0" max="0" value="0" />
-      </div>
-      <span id="frameLabel">0 / 0</span>
-      <span class="sep"></span>
-      <label><span data-i18n="transport.speed">Speed</span>
-        <input id="speed" type="range" min="0.1" max="3" step="0.1" value="1" />
-        <span id="speedVal">1.0×</span>
-      </label>
-      <span class="sep"></span>
-      <label class="tool-toggle ib" title="Loop" data-i18n-title="transport.loop"><input id="chkLoop" type="checkbox" checked />${icon('loop')}</label>
-    </div>
+    <div class="viewport-wrap">${viewportWrapHtml({ remote: false })}
+    </div>${transportHtml()}
   </main>
 
   <div class="splitter splitter-right" title="Drag · double-click to reset" data-i18n-title="panel.splitter"></div>
@@ -328,8 +265,29 @@ app.innerHTML =
     <span id="stReload"><span class="status-dot" id="stReloadDot"></span><span id="stReloadText" data-i18n="status.noTexture">No texture</span></span>
     <span id="stMsg" class="grow">-</span>
     <button type="button" data-log-toggle data-i18n="status.logClosed">Log ▾</button>
+    <button type="button" id="stRemote" class="st-remote"><span class="status-dot" id="stRemoteDot"></span><span id="stRemoteText" data-i18n="remote.status.off">Remote off</span></button>
     <span class="status-right">Unreal Gold 227</span>
   </footer>
+</div>
+<div id="remoteModal" class="modal-back hidden">
+  <div class="modal remote-modal">
+    <h2 data-i18n="remoteModal.title">View on phone</h2>
+    <label class="tool-toggle"><input id="chkRemoteEnabled" type="checkbox" /> <span data-i18n="remoteModal.enabled">Server on</span></label>
+    <div class="remote-body">
+      <img id="remoteQr" alt="QR code" data-i18n-title="remoteModal.qr" hidden />
+      <div class="remote-info">
+        <div class="remote-label" data-i18n="remoteModal.urls">URLs</div>
+        <div id="remoteUrlList" class="remote-url-list"></div>
+        <div id="remoteClients" class="remote-clients"></div>
+      </div>
+    </div>
+    <div id="remoteError" class="err"></div>
+    <p class="hint-line" data-i18n="remoteModal.help">Use the same Wi-Fi. Allow Windows Firewall for private networks when asked.</p>
+    <div class="row">
+      <button id="btnRemoteRegenToken" type="button" title="Creates a new token and disconnects phones that were already open" data-i18n="remoteModal.regen" data-i18n-title="remoteModal.regenTitle">Regenerate token</button>
+      <button id="btnRemoteClose" type="button" class="primary" data-i18n="remoteModal.close">Close</button>
+    </div>
+  </div>
 </div>
 <div id="captureModal" class="modal-back hidden">
   <div class="modal">
@@ -2668,7 +2626,128 @@ document.getElementById('exDo')!.addEventListener('click', async () => {
   }
 })
 
+const remoteModal = document.getElementById('remoteModal')!
+const chkRemoteEnabled = document.getElementById('chkRemoteEnabled') as HTMLInputElement
+let remoteStatus: RemoteStatus | null = null
+let remoteBusy = false
+
+function applyRemoteStatus(status: RemoteStatus | null): void {
+  remoteStatus = status
+  const dot = document.getElementById('stRemoteDot')!
+  const text = document.getElementById('stRemoteText')!
+  dot.className = 'status-dot'
+  if (status?.error) {
+    dot.classList.add('err')
+    text.textContent = t('remote.status.off')
+  } else if (status?.running) {
+    dot.classList.add('ok')
+    text.textContent = t('remote.status.on', { clients: status.clients })
+  } else {
+    text.textContent = t('remote.status.off')
+  }
+
+  chkRemoteEnabled.checked = !!status?.enabled
+  chkRemoteEnabled.disabled = remoteBusy
+  ;(document.getElementById('btnRemoteRegenToken') as HTMLButtonElement).disabled = remoteBusy
+
+  const qr = document.getElementById('remoteQr') as HTMLImageElement
+  if (status?.running && status.qrDataUrl) {
+    qr.src = status.qrDataUrl
+    qr.alt = t('remoteModal.qr')
+    qr.hidden = false
+  } else {
+    qr.removeAttribute('src')
+    qr.hidden = true
+  }
+
+  const list = document.getElementById('remoteUrlList')!
+  list.innerHTML = ''
+  const urls = status?.running ? status.urls : []
+  if (status?.running && urls.length === 0) {
+    const empty = document.createElement('div')
+    empty.className = 'remote-url-empty'
+    empty.textContent = t('remoteModal.noUrls')
+    list.appendChild(empty)
+  }
+  for (const url of urls) {
+    const row = document.createElement('div')
+    row.className = 'remote-url-row'
+    const input = document.createElement('input')
+    input.readOnly = true
+    input.value = url
+    input.spellcheck = false
+    input.addEventListener('focus', () => input.select())
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.textContent = t('remoteModal.copy')
+    btn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(url)
+        btn.textContent = t('remoteModal.copied')
+        setTimeout(() => {
+          btn.textContent = t('remoteModal.copy')
+        }, 1200)
+      } catch {
+        input.select()
+      }
+    })
+    row.append(input, btn)
+    list.appendChild(row)
+  }
+
+  document.getElementById('remoteClients')!.textContent = status?.running
+    ? t('remoteModal.clients', { clients: status.clients })
+    : ''
+  document.getElementById('remoteError')!.textContent = status?.error ?? ''
+}
+
+async function runRemoteAction(fn: () => Promise<RemoteStatus>): Promise<void> {
+  if (remoteBusy) return
+  remoteBusy = true
+  applyRemoteStatus(remoteStatus)
+  try {
+    const next = await fn()
+    remoteBusy = false
+    applyRemoteStatus(next)
+  } catch (err) {
+    remoteBusy = false
+    applyRemoteStatus(remoteStatus)
+    document.getElementById('remoteError')!.textContent =
+      err instanceof Error ? err.message : String(err)
+  }
+}
+
+function openRemoteModal(): void {
+  remoteModal.classList.remove('hidden')
+  void api.remoteGetStatus().then((s) => applyRemoteStatus(s))
+}
+
+function closeRemoteModal(): void {
+  remoteModal.classList.add('hidden')
+}
+
+document.getElementById('menuRemoteView')!.addEventListener('click', () => openRemoteModal())
+document.getElementById('stRemote')!.addEventListener('click', () => openRemoteModal())
+document.getElementById('btnRemoteClose')!.addEventListener('click', () => closeRemoteModal())
+remoteModal.addEventListener('click', (e) => {
+  if (e.target === remoteModal) closeRemoteModal()
+})
+remoteModal.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeRemoteModal()
+})
+chkRemoteEnabled.addEventListener('change', () => {
+  const on = chkRemoteEnabled.checked
+  void runRemoteAction(() => api.remoteSetEnabled(on))
+})
+document.getElementById('btnRemoteRegenToken')!.addEventListener('click', () => {
+  void runRemoteAction(() => api.remoteRegenerateToken())
+})
+api.onRemoteStatus((s) => {
+  if (!remoteBusy) applyRemoteStatus(s)
+})
+
 function refreshAllTexts(): void {
+  applyRemoteStatus(remoteStatus)
   updateStatusBar()
   updateMarkerTag()
   setPlayState(viewer.playing)
@@ -2693,6 +2772,7 @@ onLanguageChange(() => refreshAllTexts())
 
 void (async () => {
   await refreshConfig()
+  void api.remoteGetStatus().then((s) => applyRemoteStatus(s))
   applyTexFilterFromUi()
   viewer.resize()
   texPanel.resize()

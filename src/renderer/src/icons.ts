@@ -30,6 +30,9 @@ export const ICON_SPRITE = `<svg width="0" height="0" style="position:absolute" 
 <symbol id="i-turntable" viewBox="0 0 16 16"><ellipse cx="8" cy="12" rx="5.5" ry="2"/><path d="M8 3.5a4.5 4.5 0 0 1 4.5 4.5"/><path d="M11.2 6.2L12.5 8l-1.8.8"/><path d="M8 3.5v2.5"/></symbol>
 <symbol id="i-gif" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><path d="M6.5 5.2l4.6 2.8-4.6 2.8z"/></symbol>
 <symbol id="i-stop" viewBox="0 0 16 16"><rect x="4.5" y="4.5" width="7" height="7"/></symbol>
+<symbol id="i-fullscreen" viewBox="0 0 16 16"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></symbol>
+<symbol id="i-more" viewBox="0 0 16 16"><path d="M3 8h.01M8 8h.01M13 8h.01" stroke-width="2.5" stroke-linecap="round"/></symbol>
+<symbol id="i-sliders" viewBox="0 0 16 16"><path d="M2 4h12M2 8h12M2 12h12"/><rect x="9" y="2.5" width="2" height="3"/><rect x="4" y="6.5" width="2" height="3"/><rect x="10" y="10.5" width="2" height="3"/></symbol>
 </defs></svg>`
 
 export function icon(name: string): string {
