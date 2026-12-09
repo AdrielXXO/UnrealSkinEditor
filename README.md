@@ -5,6 +5,7 @@
 
 <p align="left">
 <img title="Divisor_00" src="https://i.imgur.com/hybBZiG.png">
+</p>
   
 <h1 align="center">Unreal Skin Editor</h1>
 
@@ -23,9 +24,12 @@
 
 ---
 
+<!--
 <p align="center">
   <img src="docs/media/demo.gif" alt="Editor demo" width="900">
 </p>
+-->
+
 
 ## What is it?
 
@@ -83,9 +87,12 @@ It reads packages straight from your game install, helps you understand which pa
 - **Turntable GIF:** record a GIF of the model spinning, with configurable size, frame count and FPS.
 
 ### Phone viewer
+<!--
 <p align="center">
   <img src="docs/media/remote.gif" alt="Remote viewer on a phone" width="300">
 </p>
+-->
+
 
 - Open the 3D viewer on your phone over your local network by scanning a QR code.
 - Live sync with the editor: mesh, animation, textures and painting.
@@ -99,11 +106,13 @@ It reads packages straight from your game install, helps you understand which pa
 - English by default with optional Spanish, switchable live.
 - Keyboard shortcuts for animation, camera and tools (Space for Play/Pause, Q/E to roll and more).
 
+<!--
 ## Screenshots
 
 | 3D viewer | UV panel | Compare |
 |---|---|---|
 | ![](docs/media/viewer.png) | ![](docs/media/uv.png) | ![](docs/media/compare.png) |
+-->
 
 ## Requirements
 
@@ -113,7 +122,7 @@ It reads packages straight from your game install, helps you understand which pa
 
 ## Download
 
-Grab the portable executable from [Releases](../../releases). No installation needed: just open it.
+Grab the portable executable from [Releases](https://github.com/AdrielXXO/UnrealSkinEditor/releases). No installation needed: just open it.
 
 > Since the executable isn't signed, Windows SmartScreen may show a warning the first time. Click "More info" and then "Run anyway".
 
@@ -197,6 +206,7 @@ This project is not affiliated with Epic Games or OldUnreal. It does not redistr
 
 <p align="left">
 <img title="Divisor_00" src="https://i.imgur.com/ZCWkirw.png">
+</p>
 
 <h1 align="center">Unreal Skin Editor</h1>
 
@@ -215,9 +225,12 @@ This project is not affiliated with Epic Games or OldUnreal. It does not redistr
 
 ---
 
+<!--
 <p align="center">
   <img src="docs/media/demo.gif" alt="Demo del editor" width="900">
 </p>
+-->
+
 
 ## ¿Qué es?
 
@@ -275,9 +288,12 @@ Lee los paquetes directamente desde la instalación del juego, te ayuda a entend
 - **GIF girando:** grabá un GIF del modelo dando la vuelta, con tamaño, cantidad de cuadros y FPS configurables.
 
 ### Visor en el celular
+<!--
 <p align="center">
   <img src="docs/media/remote.gif" alt="Visor remoto en el celular" width="300">
 </p>
+-->
+
 
 - Abrí el visor 3D en tu celular desde la red local escaneando un código QR.
 - Se sincroniza en vivo con el editor: mesh, animación, texturas y pintura.
@@ -291,11 +307,13 @@ Lee los paquetes directamente desde la instalación del juego, te ayuda a entend
 - Inglés por defecto y español opcional, con cambio de idioma en vivo.
 - Atajos de teclado para animación, cámara y herramientas (Espacio para Play/Pausa, Q/E para el roll y más).
 
+<!--
 ## Capturas
 
 | Visor 3D | Panel UV | Comparar |
 |---|---|---|
 | ![](docs/media/viewer.png) | ![](docs/media/uv.png) | ![](docs/media/compare.png) |
+-->
 
 ## Requisitos
 
@@ -305,7 +323,7 @@ Lee los paquetes directamente desde la instalación del juego, te ayuda a entend
 
 ## Descarga
 
-Bajá el ejecutable portable desde [Releases](../../releases). No necesita instalación: lo abrís y listo.
+Bajá el ejecutable portable desde [Releases](https://github.com/AdrielXXO/UnrealSkinEditor/releases). No necesita instalación: lo abrís y listo.
 
 > Como el ejecutable no está firmado, Windows SmartScreen puede mostrar un aviso la primera vez. Tocá "Más información" y después "Ejecutar de todas formas".
 
@@ -356,6 +374,7 @@ Este proyecto no está afiliado a Epic Games ni a OldUnreal. No redistribuye tex
 
 <p align="center">
 <img title="Green_Bar_00" src="https://i.imgur.com/aNa0PsO.png">
+</p>
 
 <p align="center">
   <a href="https://oldunreal.com/" target="_blank">
@@ -368,8 +387,12 @@ Este proyecto no está afiliado a Epic Games ni a OldUnreal. No redistribuye tex
     <img src="https://i.imgur.com/RUdAF58.png" width="200" />
   </a>
 </p>
-<br><br>Un enorme agradecimiento a OldUnreal por mantener viva esta obra maestra durante todos estos años. Y también a la comunidad de UnrealSP, cuyos foros han sido un pilar fundamental para los fans.<br>
+<p align="center">
+  Un enorme agradecimiento a OldUnreal por mantener viva esta obra maestra durante todos estos años. Y también a la comunidad de UnrealSP, cuyos foros han sido un pilar fundamental para los fans.
+</p>
 
 <p align="center">
 <img title="Green_Bar_01" src="https://i.imgur.com/aNa0PsO.png">
+</p>
+
 
