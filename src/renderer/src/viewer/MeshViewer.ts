@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { TrackballControls } from 'three/examples/jsm/controls/TrackballControls.js'
 import type { LightingMode, MarkerMode, MeshData, MeshTriangleData, ViewMode } from '@shared/types'
+import { isTypingTarget } from '../keyboard'
 import {
   buildUvIndex,
   flagSet,
@@ -78,18 +79,11 @@ uniform float uSlotId;
 uniform vec2 uTexSize;
 uniform sampler2D uPaintTex;
 uniform float uPaintOn;
-uniform float uMarkTexels;
-uniform float uMarkStyle;
 float markDisc(vec4 m, float rpx) {
   if (m.z < 0.5) return 0.0;
   float d = length((vMapUv - m.xy) * uTexSize);
   float soft = max(rpx * 0.35, 1.0);
   return 1.0 - smoothstep(rpx - soft, rpx, d);
-}
-float markHard(vec4 m, float rpx) {
-  if (m.z < 0.5) return 0.0;
-  float d = length((vMapUv - m.xy) * uTexSize);
-  return d <= rpx ? 1.0 : 0.0;
 }
 `
 const UV_PAINT_BODY = `
@@ -99,29 +93,14 @@ diffuseColor.a = max(diffuseColor.a, pc.a * uPaintOn);
 `
 const UV_MARK_BODY = `
 if (uMarkOn > 0.5 && abs(uMarkSlot - uSlotId) < 0.5) {
-  float rpx = uMarkTexels > 0.0 ? uMarkTexels : uMarkRadius * max(uTexSize.x, uTexSize.y);
-  if (uMarkStyle < 0.5) {
-    float h = markDisc(uMarkHover, rpx) * 0.65;
-    float p = markDisc(uMarkPin, rpx);
-    float ring = p > 0.0
-      ? smoothstep(rpx * 0.78, rpx * 0.9, length((vMapUv - uMarkPin.xy) * uTexSize)) * p
-      : 0.0;
-    outgoingLight = mix(outgoingLight, uMarkColor, max(h, p * 0.92));
-    outgoingLight = mix(outgoingLight, uMarkRing, ring * 0.9);
-  } else {
-    float hard = markHard(uMarkHover, rpx);
-    float d = length((vMapUv - uMarkHover.xy) * uTexSize);
-    float fw = max(fwidth(d), 1.0);
-    float ring = uMarkHover.z > 0.5
-      ? (1.0 - smoothstep(rpx, rpx + fw * 1.5, d)) * step(rpx - fw * 1.5, d)
-      : 0.0;
-    if (uMarkStyle < 1.5) {
-      outgoingLight = mix(outgoingLight, uMarkColor, hard * 0.35);
-      outgoingLight = mix(outgoingLight, uMarkRing, ring);
-    } else {
-      outgoingLight = mix(outgoingLight, uMarkRing, max(ring, hard * 0.15));
-    }
-  }
+  float rpx = uMarkRadius * max(uTexSize.x, uTexSize.y);
+  float h = markDisc(uMarkHover, rpx) * 0.65;
+  float p = markDisc(uMarkPin, rpx);
+  float ring = p > 0.0
+    ? smoothstep(rpx * 0.78, rpx * 0.9, length((vMapUv - uMarkPin.xy) * uTexSize)) * p
+    : 0.0;
+  outgoingLight = mix(outgoingLight, uMarkColor, max(h, p * 0.92));
+  outgoingLight = mix(outgoingLight, uMarkRing, ring * 0.9);
 }
 `
 
@@ -182,19 +161,20 @@ export class MeshViewer {
   private paintRaycaster = new THREE.Raycaster()
   private paintStrokeActive = false
   private paintLastUv: { slot: number; u: number; v: number } | null = null
-  private paintControlsWasEnabled = true
   private emptyPaintTex: THREE.Texture | null = null
-  private paintCursorSize = 0
-  private savedMarkerMode: MarkerMode | null = null
   private hoverRayQueued = false
   private pendingHoverClient: { x: number; y: number } | null = null
   private getPaintJumpInfo?: (slot: number) => { maxJump: number; w: number; h: number }
+  private savedPinMark = new THREE.Vector4(0, 0, 0, 0)
+  private pinHiddenForPaint = false
 
   private rollKeys = new Set<'KeyQ' | 'KeyE'>()
   private pointerInside = false
   private ctrlRollActive = false
   private ctrlRollLastX = 0
   private ctrlHeld = false
+  private altHeld = false
+  private cameraDragActive = false
   private onWheelTriple = (e: WheelEvent): void => this.handleWheelTriple(e)
   private onPaintPointerDown = (e: PointerEvent): void => this.handlePaintPointerDown(e)
   private onPaintPointerMove = (e: PointerEvent): void => this.handlePaintPointerMove(e)
@@ -239,8 +219,6 @@ export class MeshViewer {
   private markRadius = { value: 0.03 }
   private markSlot = { value: -1 }
   private markOn = { value: 1 }
-  private markTexels = { value: 0 }
-  private markStyle = { value: 0 }
   private slotUniformCache = new Map<
     number,
     {
@@ -259,6 +237,8 @@ export class MeshViewer {
     this.rollKeys.clear()
     this.ctrlHeld = false
     this.shiftHeld = false
+    this.altHeld = false
+    this.cameraDragActive = false
     this.updateCursor()
   }
   private onPointerEnter = (): void => {
@@ -469,13 +449,12 @@ export class MeshViewer {
   }
 
   private syncMarkOn(): void {
-    const forcePaint2d = this.paintTool !== 'none'
+    if (this.paintTool !== 'none') {
+      this.markOn.value = 0
+      return
+    }
     this.markOn.value =
-      this.markersVisible &&
-      (forcePaint2d || this.markerMode !== '3d') &&
-      !this.uvMarkShaderDisabled
-        ? 1
-        : 0
+      this.markersVisible && this.markerMode !== '3d' && !this.uvMarkShaderDisabled ? 1 : 0
   }
 
   private slotUniforms(slot: number): {
@@ -529,8 +508,6 @@ export class MeshViewer {
       uMarkRadius: this.markRadius,
       uMarkSlot: this.markSlot,
       uMarkOn: this.markOn,
-      uMarkTexels: this.markTexels,
-      uMarkStyle: this.markStyle,
       uSlotId: slotU.uSlotId,
       uTexSize: slotU.uTexSize,
       uPaintTex: slotU.uPaintTex,
@@ -546,7 +523,7 @@ export class MeshViewer {
         )
         .replace('#include <opaque_fragment>', `${UV_MARK_BODY}\n#include <opaque_fragment>`)
     }
-    material.customProgramCacheKey = () => 'uvmark4'
+    material.customProgramCacheKey = () => 'uvmark5'
   }
 
   private mapForSlot(textureIndex: number): THREE.Texture {
@@ -898,7 +875,7 @@ export class MeshViewer {
       this.refreshTripleDistanceFromBounds()
       this.layoutTripleCameras()
     } else {
-      this.controls.enabled = this.paintTool === 'none' || !this.paintStrokeActive
+      this.controls.enabled = true
       this.canvas.removeEventListener('wheel', this.onWheelTriple)
       this.renderer.setScissorTest(false)
       this.renderer.setViewport(0, 0, this.canvasCssW, this.canvasCssH)
@@ -920,46 +897,47 @@ export class MeshViewer {
     if (this.paintStrokeActive) this.endPaintStroke()
     const prev = this.paintTool
     this.paintTool = tool
-    if (tool !== 'none' && prev === 'none') {
-      this.savedMarkerMode = this.markerMode
-      if (this.markerMode === '3d') this.setUvMarkerMode('2d')
-      else this.syncMarkOn()
-    } else if (tool === 'none' && this.savedMarkerMode != null) {
-      this.setUvMarkerMode(this.savedMarkerMode)
-      this.savedMarkerMode = null
-      this.setPaintCursor(null)
-    } else {
-      this.syncMarkOn()
-    }
+    if (tool !== 'none' && prev === 'none') this.hidePinForPaint()
+    else if (tool === 'none' && prev !== 'none') this.restorePinAfterPaint()
+    this.syncMarkOn()
     this.updateMarkerVisibility()
-    if (this.viewMode === 'single' && !this.paintStrokeActive) {
-      this.controls.enabled = true
-    }
+    if (this.viewMode === 'single') this.controls.enabled = true
+    this.updateCursor()
   }
 
   getPaintTool(): 'none' | 'brush' | 'eraser' {
     return this.paintTool
   }
 
-  setPaintCursor(
-    opts: { sizeTexels: number; style: 'brush' | 'eraser'; color: string } | null
-  ): void {
-    if (!opts) {
-      this.markTexels.value = 0
-      this.markStyle.value = 0
-      this.paintCursorSize = 0
-      return
-    }
-    this.paintCursorSize = opts.sizeTexels
-    this.markTexels.value = Math.max(0.5, opts.sizeTexels / 2)
-    this.markStyle.value = opts.style === 'eraser' ? 2 : 1
-    this.markColor.value.set(opts.color)
-  }
-
   setPaintJumpInfo(
     fn: (slot: number) => { maxJump: number; w: number; h: number }
   ): void {
     this.getPaintJumpInfo = fn
+  }
+
+  private hidePinForPaint(): void {
+    if (this.pinHiddenForPaint) return
+    this.savedPinMark.copy(this.markPin.value)
+    this.markPin.value.set(0, 0, 0, 0)
+    this.pinHiddenForPaint = true
+    this.updateMarkerVisibility()
+  }
+
+  private restorePinAfterPaint(): void {
+    if (!this.pinHiddenForPaint) return
+    const saved = this.savedPinMark.clone()
+    this.pinHiddenForPaint = false
+    if (saved.z > 0.5) {
+      this.setUvMarker('pin', this.activeMarkSlot, {
+        u: saved.x * 256,
+        v: saved.y * 256
+      })
+    } else {
+      this.markPin.value.set(0, 0, 0, 0)
+      this.pinHits = []
+      this.pinUvActive = false
+      this.updateMarkerVisibility()
+    }
   }
 
   pickView(
@@ -1005,6 +983,13 @@ export class MeshViewer {
     slot: number,
     uv: { u: number; v: number } | null
   ): void {
+    if (kind === 'hover' && this.paintTool !== 'none') {
+      this.markHover.value.set(0, 0, 0, 0)
+      this.hoverHits = []
+      this.hoverUvActive = false
+      this.updateMarkerVisibility()
+      return
+    }
     const markVec = kind === 'hover' ? this.markHover : this.markPin
     if (uv == null) {
       markVec.value.set(0, 0, 0, 0)
@@ -1014,12 +999,20 @@ export class MeshViewer {
       } else {
         this.pinHits = []
         this.pinUvActive = false
+        if (this.pinHiddenForPaint) this.savedPinMark.set(0, 0, 0, 0)
       }
       if (!this.hoverUvActive && !this.pinUvActive) {
         this.activeMarkSlot = -1
         this.markSlot.value = -1
       }
       this.updateMarkerVisibility()
+      return
+    }
+
+    if (kind === 'pin' && this.pinHiddenForPaint) {
+      this.savedPinMark.set(uv.u / 256, uv.v / 256, 1, 0)
+      this.pinUvActive = true
+      this.activeMarkSlot = slot
       return
     }
 
@@ -1323,11 +1316,19 @@ export class MeshViewer {
 
   private handlePaintPointerDown(e: PointerEvent): void {
     if (this.paintTool === 'none') return
-    if (e.button !== 0 || e.ctrlKey) return
+    if (e.button !== 0) return
+    if (e.ctrlKey) {
+      this.cameraDragActive = true
+      this.updateCursor()
+      return
+    }
+    if ((e.altKey || this.altHeld) && this.viewMode === 'single') {
+      this.cameraDragActive = true
+      this.updateCursor()
+      return
+    }
     e.preventDefault()
     e.stopImmediatePropagation()
-    this.paintControlsWasEnabled = this.controls.enabled
-    this.controls.enabled = false
     this.paintStrokeActive = true
     this.paintLastUv = null
     this.canvas.setPointerCapture(e.pointerId)
@@ -1379,6 +1380,11 @@ export class MeshViewer {
   }
 
   private handlePaintPointerUp(e: PointerEvent): void {
+    if (this.cameraDragActive) {
+      this.cameraDragActive = false
+      this.updateCursor()
+      this.emitHoverAt(e.clientX, e.clientY)
+    }
     if (!this.paintStrokeActive) return
     this.endPaintStroke()
     try {
@@ -1393,11 +1399,13 @@ export class MeshViewer {
     this.onPaintGestureEnd?.()
     this.paintStrokeActive = false
     this.paintLastUv = null
-    if (this.viewMode === 'single') this.controls.enabled = this.paintControlsWasEnabled
   }
 
   private handleHoverPointerMove(e: PointerEvent): void {
     if (this.paintStrokeActive) return
+    if (this.cameraDragActive || (this.altHeld && this.paintTool !== 'none' && e.buttons !== 0)) {
+      return
+    }
     this.pendingHoverClient = { x: e.clientX, y: e.clientY }
     if (this.hoverRayQueued) return
     this.hoverRayQueued = true
@@ -1407,6 +1415,10 @@ export class MeshViewer {
       if (!p) return
       this.onMeshHover?.(this.raycastPaint(p.x, p.y))
     })
+  }
+
+  private emitHoverAt(clientX: number, clientY: number): void {
+    this.onMeshHover?.(this.raycastPaint(clientX, clientY))
   }
 
   private raycastPaint(
@@ -1426,21 +1438,20 @@ export class MeshViewer {
     return { slot: group.textureIndex, u: hits[0].uv.x, v: hits[0].uv.y }
   }
 
-  private isTypingTarget(t: EventTarget | null): boolean {
-    if (!(t instanceof HTMLElement)) return false
-    const tag = t.tagName
-    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable
-  }
-
   private handleKeyDown(e: KeyboardEvent): void {
     this.shiftHeld = e.shiftKey
     if (e.key === 'Control') {
       this.ctrlHeld = true
       this.updateCursor()
     }
+    if (this.isCameraAltKey(e)) {
+      e.preventDefault()
+      this.altHeld = true
+      this.updateCursor()
+    }
     if (this.viewMode === 'triple') return
-    if (this.isTypingTarget(e.target)) return
-    if (e.ctrlKey || e.altKey || e.metaKey) return
+    if (isTypingTarget(e.target)) return
+    if (e.ctrlKey || e.metaKey) return
     if (e.code !== 'KeyQ' && e.code !== 'KeyE') return
     if (!this.pointerInside && document.activeElement !== this.canvas) return
     this.rollKeys.add(e.code)
@@ -1453,7 +1464,18 @@ export class MeshViewer {
       this.ctrlHeld = false
       this.updateCursor()
     }
+    if (this.isCameraAltKey(e) || e.key === 'Alt') {
+      e.preventDefault()
+      this.altHeld = false
+      this.updateCursor()
+    }
     if (e.code === 'KeyQ' || e.code === 'KeyE') this.rollKeys.delete(e.code)
+  }
+
+  private isCameraAltKey(e: KeyboardEvent): boolean {
+    if (e.code === 'AltLeft') return true
+    if (e.code === 'AltRight') return !e.ctrlKey
+    return e.key === 'Alt' && !e.ctrlKey
   }
 
   private handleCtrlPointerDown(e: PointerEvent): void {
@@ -1462,6 +1484,7 @@ export class MeshViewer {
     e.stopImmediatePropagation()
     e.preventDefault()
     this.ctrlRollActive = true
+    this.cameraDragActive = true
     this.ctrlRollLastX = e.clientX
     this.canvas.setPointerCapture(e.pointerId)
     this.updateCursor()
@@ -1479,14 +1502,20 @@ export class MeshViewer {
   }
 
   private handleCtrlPointerUp(e: PointerEvent): void {
+    if (this.cameraDragActive && !this.ctrlRollActive) {
+      this.cameraDragActive = false
+      this.updateCursor()
+    }
     if (!this.ctrlRollActive) return
     this.ctrlRollActive = false
+    this.cameraDragActive = false
     try {
       this.canvas.releasePointerCapture(e.pointerId)
     } catch {
       /* ignore */
     }
     this.updateCursor()
+    this.emitHoverAt(e.clientX, e.clientY)
   }
 
   private updateCursor(): void {
@@ -1494,8 +1523,19 @@ export class MeshViewer {
       this.canvas.style.cursor = ''
       return
     }
-    this.canvas.style.cursor =
-      this.ctrlRollActive || (this.ctrlHeld && this.pointerInside) ? 'ew-resize' : ''
+    if (this.ctrlRollActive || (this.ctrlHeld && this.pointerInside)) {
+      this.canvas.style.cursor = 'ew-resize'
+      return
+    }
+    if (
+      this.paintTool !== 'none' &&
+      this.pointerInside &&
+      (this.altHeld || this.cameraDragActive)
+    ) {
+      this.canvas.style.cursor = this.cameraDragActive ? 'grabbing' : 'grab'
+      return
+    }
+    this.canvas.style.cursor = ''
   }
 
   private handleWheelTriple(e: WheelEvent): void {

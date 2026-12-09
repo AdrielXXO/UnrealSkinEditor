@@ -9,6 +9,7 @@ import { resolveSlotTextures } from './reader/resolveTextures'
 import { MeshViewer } from './viewer/MeshViewer'
 import { TexturePanel, isPowerOfTwo } from './texture-panel/TexturePanel'
 import { PaintLayers, type PaintShape, type PaintTool } from './paint/PaintLayers'
+import { hasModifier, isTypingTarget } from './keyboard'
 import { ICON_SPRITE, icon } from './icons'
 import { applyLayout, initLayout } from './layout'
 import { bindFileDropZone } from './fileDrop'
@@ -118,7 +119,7 @@ app.innerHTML =
         <button id="btnCompare" type="button" class="ib" title="Comparar original / mía (C)" disabled>${icon('compare')}</button>
         <label class="tool-toggle with-text" title="Marcador UV→3D"><input id="chkUvMarker" type="checkbox" checked />${icon('pin')} Marcador</label>
       </div>
-      <div class="vp-hint"><kbd>Q</kbd> <kbd>E</kbd> inclinar · <kbd>Ctrl</kbd>+arrastrar inclinar · <kbd>R</kbd> reset</div>
+      <div class="vp-hint" title="Q/E inclinar · Ctrl+arrastrar inclinar · Alt+arrastrar cámara (en pintura) · R reset"><kbd>Q</kbd> <kbd>E</kbd> inclinar · <kbd>Ctrl</kbd>+arrastrar inclinar · <kbd>Alt</kbd>+arrastrar cámara (en pintura) · <kbd>R</kbd> reset</div>
       <div id="vpInfo">—</div>
     </div>
     <div class="transport">
@@ -214,8 +215,8 @@ app.innerHTML =
       <button type="button" class="sec-head" aria-expanded="true">${icon('chev')} Pintura <span class="tag" id="tagPaint">apagado</span></button>
       <div class="sec-body">
         <div class="fr-inline" style="gap:6px;flex-wrap:wrap">
-          <button id="btnBrush" type="button" class="ib" title="Pincel (B)">${icon('brush')}</button>
-          <button id="btnEraser" type="button" class="ib" title="Goma (Shift+B): borra solo la capa de pintura, no la textura">${icon('eraser')}</button>
+          <button id="btnBrush" type="button" class="ib" title="Pincel (B) · Alt+arrastrar: mover cámara">${icon('brush')}</button>
+          <button id="btnEraser" type="button" class="ib" title="Goma (Shift+B): borra solo la capa de pintura, no la textura · Alt+arrastrar: mover cámara">${icon('eraser')}</button>
           <input id="paintColor" type="color" value="#ff3344" title="Color" />
           <label class="fr-inline" title="Tamaño">Tam.
             <input id="paintSize" type="range" min="1" max="64" step="1" value="8" style="width:72px" />
@@ -402,36 +403,6 @@ async function toggleViewMode(): Promise<void> {
   await api.setConfig({ viewMode: next })
 }
 
-function isTextEntryTarget(el: EventTarget | null): boolean {
-  if (!(el instanceof HTMLElement)) return false
-  if (el.isContentEditable || el.closest('[contenteditable="true"]')) return true
-  if (el instanceof HTMLTextAreaElement) return true
-  if (el instanceof HTMLSelectElement) return true
-  if (el instanceof HTMLInputElement) {
-    const t = (el.type || 'text').toLowerCase()
-    return (
-      t === 'text' ||
-      t === 'number' ||
-      t === 'search' ||
-      t === 'url' ||
-      t === 'email' ||
-      t === 'password' ||
-      t === ''
-    )
-  }
-  return false
-}
-
-function isTransportShortcutBlocked(e: KeyboardEvent): boolean {
-  if (e.ctrlKey || e.altKey || e.metaKey) return true
-  const t = e.target as HTMLElement | null
-  if (!t) return false
-  if (isTextEntryTarget(t)) return true
-  return !!t.closest(
-    'button, [tabindex], [role="menuitem"], [role="separator"]'
-  )
-}
-
 function resolveDropSlot(): number {
   const slots = texPanel.getSlots()
   if (slots.some((s) => s.index === texPanel.selectedSlot)) return texPanel.selectedSlot
@@ -608,14 +579,10 @@ function onPaintGestureEnd(): void {
 function syncPaintCursor(): void {
   const opts = readPaintGestureOpts()
   if (!opts) {
-    viewer.setPaintCursor(null)
+    texPanel.paintSize = 8
+    texPanel.requestDraw()
     return
   }
-  viewer.setPaintCursor({
-    sizeTexels: opts.size,
-    style: opts.tool,
-    color: opts.color
-  })
   texPanel.paintSize = opts.size
   texPanel.paintColor = opts.color
   texPanel.paintShape = opts.shape
@@ -659,9 +626,13 @@ viewer.onMeshHover = (hit) => {
   }
   const uv = { u: hit.u * 256, v: hit.v * 256 }
   texPanel.setHoverUv(uv)
-  viewer.setUvMarker('hover', hit.slot, uv)
+  if (paintTool === 'none') {
+    viewer.setUvMarker('hover', hit.slot, uv)
+  } else {
+    viewer.setUvMarker('hover', texPanel.selectedSlot, null)
+  }
   if (follow) {
-    if (hit.slot !== texPanel.selectedSlot) {
+    if (hit.slot !== texPanel.selectedSlot && paintTool === 'none') {
       texPanel.selectSlot(hit.slot)
       refreshSlotsUi()
     }
@@ -1712,84 +1683,90 @@ document.getElementById('btnUvExport')!.addEventListener('click', async () => {
   }
 })
 
-window.addEventListener('keydown', (e) => {
-  if (isTextEntryTarget(e.target)) return
-  if (e.code === 'Space' || e.key === ' ') {
-    if (e.repeat || isTransportShortcutBlocked(e)) return
-    e.preventDefault()
-    togglePlay()
-    return
-  }
-  if (e.key === 'Escape') {
-    texPanel.clearPin()
-    setPaintTool('none')
-    return
-  }
-  if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Y')) {
-    e.preventDefault()
-    doPaintRedo()
-    return
-  }
-  if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
-    e.preventDefault()
-    if (e.shiftKey) doPaintRedo()
-    else doPaintUndo()
-    return
-  }
-  if (e.key === 'r' || e.key === 'R') {
-    viewer.resetView()
-    return
-  }
-  if (isTransportShortcutBlocked(e) || e.repeat) return
-  if (e.key === ',' || e.code === 'Comma') {
-    e.preventDefault()
-    stepAnim(e.shiftKey ? -10 : -1)
-    return
-  }
-  if (e.key === '.' || e.code === 'Period') {
-    e.preventDefault()
-    stepAnim(e.shiftKey ? 10 : 1)
-    return
-  }
-  if (e.key === '[') {
-    e.preventDefault()
-    markLoopEnd('a')
-    return
-  }
-  if (e.key === ']') {
-    e.preventDefault()
-    markLoopEnd('b')
-    return
-  }
-  if (e.key === '\\') {
-    e.preventDefault()
-    clearLoopRange()
-    return
-  }
-  if (e.key === 'v' || e.key === 'V') {
-    e.preventDefault()
-    void toggleViewMode()
-    return
-  }
-  if (e.key === 'c' || e.key === 'C') {
-    e.preventDefault()
-    if (!canCompare()) return
-    setCompareActive(!viewer.getCompareActive())
-    return
-  }
-  if (e.key === 'g' || e.key === 'G') {
-    e.preventDefault()
-    const chk = document.getElementById('chkUvFollow') as HTMLInputElement
-    chk.checked = !chk.checked
-    texPanel.followMode = chk.checked
-    return
-  }
-  if (e.key === 'b' || e.key === 'B') {
-    e.preventDefault()
-    if (e.shiftKey) setPaintTool(paintTool === 'eraser' ? 'none' : 'eraser')
-    else setPaintTool(paintTool === 'brush' ? 'none' : 'brush')
-  }
-})
+window.addEventListener(
+  'keydown',
+  (e) => {
+    if (isTypingTarget(e.target)) return
+    if (e.code === 'Space' || e.key === ' ') {
+      if (e.repeat || hasModifier(e)) return
+      e.preventDefault()
+      e.stopPropagation()
+      togglePlay()
+      return
+    }
+    if (e.key === 'Escape') {
+      texPanel.clearPin()
+      setPaintTool('none')
+      return
+    }
+    if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Y')) {
+      e.preventDefault()
+      doPaintRedo()
+      return
+    }
+    if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
+      e.preventDefault()
+      if (e.shiftKey) doPaintRedo()
+      else doPaintUndo()
+      return
+    }
+    if (e.key === 'r' || e.key === 'R') {
+      if (hasModifier(e)) return
+      viewer.resetView()
+      return
+    }
+    if (hasModifier(e) || e.repeat) return
+    if (e.key === ',' || e.code === 'Comma') {
+      e.preventDefault()
+      stepAnim(e.shiftKey ? -10 : -1)
+      return
+    }
+    if (e.key === '.' || e.code === 'Period') {
+      e.preventDefault()
+      stepAnim(e.shiftKey ? 10 : 1)
+      return
+    }
+    if (e.key === '[') {
+      e.preventDefault()
+      markLoopEnd('a')
+      return
+    }
+    if (e.key === ']') {
+      e.preventDefault()
+      markLoopEnd('b')
+      return
+    }
+    if (e.key === '\\') {
+      e.preventDefault()
+      clearLoopRange()
+      return
+    }
+    if (e.key === 'v' || e.key === 'V') {
+      e.preventDefault()
+      void toggleViewMode()
+      return
+    }
+    if (e.key === 'c' || e.key === 'C') {
+      e.preventDefault()
+      if (!canCompare()) return
+      setCompareActive(!viewer.getCompareActive())
+      return
+    }
+    if (e.key === 'g' || e.key === 'G') {
+      e.preventDefault()
+      const chk = document.getElementById('chkUvFollow') as HTMLInputElement
+      chk.checked = !chk.checked
+      texPanel.followMode = chk.checked
+      return
+    }
+    if (e.key === 'b' || e.key === 'B') {
+      e.preventDefault()
+      if (e.shiftKey) setPaintTool(paintTool === 'eraser' ? 'none' : 'eraser')
+      else setPaintTool(paintTool === 'brush' ? 'none' : 'brush')
+    }
+  },
+  { capture: true }
+)
 window.addEventListener('resize', () => {
   viewer.resize()
   texPanel.resize()
