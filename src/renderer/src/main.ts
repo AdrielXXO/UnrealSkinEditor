@@ -4,6 +4,7 @@ import '@fontsource/inter/latin-600.css'
 import './style.css'
 import type {
   LightingMode,
+  MarkerMode,
   MeshData,
   PackageScanResult,
   RemoteStatus,
@@ -19,7 +20,7 @@ import { resolveSlotTextures } from './reader/resolveTextures'
 import { MeshViewer } from './viewer/MeshViewer'
 import { TexturePanel, isPowerOfTwo } from './texture-panel/TexturePanel'
 import { PaintLayers, type PaintShape, type PaintTool } from './paint/PaintLayers'
-import { hasModifier, isTypingTarget } from './keyboard'
+import { hasModifier, isCycleControl, isTypingTarget } from './keyboard'
 import { ICON_SPRITE, icon } from './icons'
 import {
   applyLayout,
@@ -36,6 +37,11 @@ import {
   onLanguageChange
 } from './language'
 import { transportHtml, viewportWrapHtml } from './ui/viewportHtml'
+import { getCycleValue, setCycleValue } from './ui/cycleControl'
+import { mountViewCycleControls, refreshViewCycleControls, type TexFilter } from './ui/viewCycleControls'
+import { bindCompareDivider } from './ui/compareDivider'
+import { fillSequenceSelect } from './ui/sequences'
+import { createRemotePublisher, type RemotePublishInfo } from './remote/remotePublisher'
 
 const api = window.skinEditor
 const app = document.getElementById('app')!
@@ -219,13 +225,7 @@ app.innerHTML =
     <section class="sec" data-sec="marker">
       <button type="button" class="sec-head" aria-expanded="true">${icon('chev')} <span data-i18n="sec.marker">Marker</span> <span class="tag" id="tagMarker">Painted 2D · 3%</span></button>
       <div class="sec-body">
-        <div class="fr"><span data-i18n="marker.mode">Mode</span>
-          <select id="markerMode" title="Clear pinned marker (Esc)" data-i18n-title="marker.clearTitle">
-            <option value="2d" data-i18n="marker.2d">Painted 2D</option>
-            <option value="3d" data-i18n="marker.3d">3D sphere</option>
-            <option value="both" data-i18n="marker.both">Both</option>
-          </select>
-        </div>
+        <div class="fr"><span data-cycle="markerMode"></span></div>
         <div class="fr"><span data-i18n="marker.color">Color</span>
           <div class="fr-inline">
             <input id="markerColor" type="color" value="#ff2a2a" />
@@ -279,6 +279,7 @@ app.innerHTML =
         <div class="remote-label" data-i18n="remoteModal.urls">URLs</div>
         <div id="remoteUrlList" class="remote-url-list"></div>
         <div id="remoteClients" class="remote-clients"></div>
+        <div id="remoteLastSend" class="remote-clients"></div>
       </div>
     </div>
     <div id="remoteError" class="err"></div>
@@ -406,6 +407,7 @@ app.innerHTML =
 </div>
 `
 
+mountViewCycleControls()
 applyStaticI18n()
 
 const logEl = document.getElementById('log')!
@@ -497,7 +499,7 @@ function markerModeLabel(mode: string): string {
 }
 
 function updateMarkerTag(): void {
-  const mode = (document.getElementById('markerMode') as HTMLSelectElement).value
+  const mode = getCycleValue<MarkerMode>(document.getElementById('markerMode')!)
   const radius = (document.getElementById('markerRadius') as HTMLInputElement).value
   document.getElementById('tagMarker')!.textContent = `${markerModeLabel(mode)} · ${radius}%`
 }
@@ -604,6 +606,14 @@ const viewer = new MeshViewer(document.getElementById('viewport') as HTMLCanvasE
 const texPanel = new TexturePanel(document.getElementById('texCanvas') as HTMLCanvasElement)
 const paintLayers = new PaintLayers()
 viewer.setEmptyPaintTexture(paintLayers.getEmptyTexture())
+const publisher = createRemotePublisher({
+  viewer,
+  paintLayers,
+  publish: (buf) => api.remotePublish(buf),
+  onPublished: (info) => applyRemoteLastSend(info)
+})
+api.onRemoteStatus((s) => publisher.setStatus(s))
+void api.remoteGetStatus().then((s) => publisher.setStatus(s))
 texPanel.getPathForFile = (file) => api.getPathForFile(file)
 texPanel.onDropLog = (msg, cls) => log(msg, cls)
 texPanel.getPaintCanvas = (slot) => paintLayers.getCanvas(slot)
@@ -628,6 +638,8 @@ function syncPaintSlot(slot: number): void {
     const { w, h } = paintLayerSize(slot)
     paintLayers.ensure(slot, w, h)
     viewer.setSlotPaintTexture(slot, paintLayers.getTexture(slot))
+    // ensure ya marcó el slot por onLayerChange si creó o redimensionó la capa
+    publisher.flushPaint()
   }
   texPanel.requestDraw()
   syncPaintCursor()
@@ -662,6 +674,7 @@ function onPaintPoint(slot: number, u01: number, v01: number, connect: boolean):
   paintLayers.paintPoint(slot, w, h, u01 * w, v01 * h, connect)
   viewer.setSlotPaintTexture(slot, paintLayers.getTexture(slot))
   texPanel.requestDraw()
+  publisher.markPaintDirty(slot)
 }
 
 function onPaintBreak(): void {
@@ -671,6 +684,7 @@ function onPaintBreak(): void {
 function onPaintGestureEnd(): void {
   paintLayers.endGesture()
   texPanel.requestDraw()
+  publisher.flushPaint()
 }
 
 function syncPaintCursor(): void {
@@ -687,7 +701,7 @@ function syncPaintCursor(): void {
 }
 
 function applyTexFilterFromUi(): void {
-  const soft = (document.getElementById('texFilter') as HTMLSelectElement).value === 'soft'
+  const soft = getCycleValue<TexFilter>(document.getElementById('texFilter')!) === 'soft'
   viewer.setSoftFilter(soft)
   paintLayers.setSoftFilter(soft)
 }
@@ -695,6 +709,8 @@ function applyTexFilterFromUi(): void {
 paintLayers.onLayerChange = (slot) => {
   viewer.setSlotPaintTexture(slot, paintLayers.getTexture(slot))
   texPanel.requestDraw()
+  // undo/redo y fin de trazo avisan acá qué slot cambió
+  publisher.markPaintDirty(slot)
 }
 
 texPanel.onPaintGestureBegin = () => onPaintGestureBegin()
@@ -796,14 +812,17 @@ function setPaintTool(tool: PaintTool): void {
 
 function doPaintUndo(): void {
   if (paintLayers.undo()) texPanel.requestDraw()
+  publisher.flushPaint()
 }
 
 function doPaintRedo(): void {
   if (paintLayers.redo()) texPanel.requestDraw()
+  publisher.flushPaint()
 }
 
 function clearPaintForMesh(): void {
   paintLayers.clearAll()
+  publisher.clearPaint()
   viewer.clearPaintTextures()
   texPanel.requestDraw()
 }
@@ -1060,9 +1079,9 @@ function collectSkinProject(): SkinProject | null {
     className: currentMesh.className,
     slots,
     view: {
-      lightingMode: (document.getElementById('lightMode') as HTMLSelectElement).value as LightingMode,
+      lightingMode: getCycleValue<LightingMode>(document.getElementById('lightMode')!),
       texFilter:
-        (document.getElementById('texFilter') as HTMLSelectElement).value === 'pixel'
+        getCycleValue<TexFilter>(document.getElementById('texFilter')!) === 'pixel'
           ? 'pixel'
           : 'soft',
       drawScale: Number((document.getElementById('drawScale') as HTMLInputElement).value) || 1,
@@ -1071,10 +1090,7 @@ function collectSkinProject(): SkinProject | null {
       speed: Number((document.getElementById('speed') as HTMLInputElement).value) || 1,
       loop: (document.getElementById('chkLoop') as HTMLInputElement).checked,
       viewMode: viewer.getViewMode(),
-      markerMode: (document.getElementById('markerMode') as HTMLSelectElement).value as
-        | '2d'
-        | '3d'
-        | 'both',
+      markerMode: getCycleValue<MarkerMode>(document.getElementById('markerMode')!),
       markerRadius: Number((document.getElementById('markerRadius') as HTMLInputElement).value) || 3,
       markerColor: (document.getElementById('markerColor') as HTMLInputElement).value,
       meshDefaultColor: (document.getElementById('meshDefaultColor') as HTMLInputElement).value
@@ -1084,13 +1100,11 @@ function collectSkinProject(): SkinProject | null {
 }
 
 function applyProjectView(view: SkinProject['view']): void {
-  const lightSel = document.getElementById('lightMode') as HTMLSelectElement
-  lightSel.value = view.lightingMode
+  setCycleValue(document.getElementById('lightMode')!, view.lightingMode)
   viewer.setLightingMode(view.lightingMode)
   void api.setConfig({ lightingMode: view.lightingMode })
 
-  const filterSel = document.getElementById('texFilter') as HTMLSelectElement
-  filterSel.value = view.texFilter
+  setCycleValue(document.getElementById('texFilter')!, view.texFilter)
   applyTexFilterFromUi()
 
   const draw = document.getElementById('drawScale') as HTMLInputElement
@@ -1124,8 +1138,7 @@ function applyProjectView(view: SkinProject['view']): void {
   syncViewModeUi()
   void api.setConfig({ viewMode: view.viewMode as ViewMode })
 
-  const markerMode = document.getElementById('markerMode') as HTMLSelectElement
-  markerMode.value = view.markerMode
+  setCycleValue(document.getElementById('markerMode')!, view.markerMode)
   viewer.setUvMarkerMode(view.markerMode)
   void api.setConfig({ markerMode: view.markerMode })
 
@@ -1265,8 +1278,7 @@ async function refreshConfig(): Promise<void> {
   void renderRecentProjectsMenu()
   updateWindowTitle()
   applyLayout(cfg.layout)
-  const lightSel = document.getElementById('lightMode') as HTMLSelectElement
-  lightSel.value = cfg.lightingMode
+  setCycleValue(document.getElementById('lightMode')!, cfg.lightingMode)
   viewer.setLightingMode(cfg.lightingMode)
   const themeSel = document.getElementById('themeSelect') as HTMLSelectElement
   themeSel.value = cfg.uiTheme
@@ -1281,8 +1293,7 @@ async function refreshConfig(): Promise<void> {
   meshColorInput.value = cfg.meshDefaultColor
   document.getElementById('meshDefaultColorHex')!.textContent = cfg.meshDefaultColor
   viewer.setMeshDefaultColor(cfg.meshDefaultColor)
-  const modeSel = document.getElementById('markerMode') as HTMLSelectElement
-  modeSel.value = cfg.markerMode
+  setCycleValue(document.getElementById('markerMode')!, cfg.markerMode)
   viewer.setUvMarkerMode(cfg.markerMode)
   const radiusInput = document.getElementById('markerRadius') as HTMLInputElement
   radiusInput.value = String(cfg.markerRadius)
@@ -1520,19 +1531,7 @@ async function selectMesh(
 
 function fillSequences(mesh: MeshData): void {
   const sel = document.getElementById('seqSelect') as HTMLSelectElement
-  sel.innerHTML = ''
-  const seqs = mesh.sequences.length
-    ? mesh.sequences
-    : [{ name: t('mesh.allFrames'), group: '', startFrame: 0, frameCount: mesh.animFrames, rate: 30 }]
-  seqs.forEach((s, i) => {
-    const opt = document.createElement('option')
-    opt.value = String(i)
-    opt.textContent = `${s.name}  [${s.startFrame}+${s.frameCount} @ ${s.rate}]`
-    sel.appendChild(opt)
-  })
-  const prefer = mesh.sequences.findIndex((s) => s.name.toLowerCase() !== 'all')
-  sel.value = String(prefer >= 0 ? prefer : 0)
-  viewer.setSequence(Number(sel.value))
+  viewer.setSequence(fillSequenceSelect(sel, mesh))
   updateFrameUi()
 }
 
@@ -1845,7 +1844,7 @@ document.getElementById('markerColor')!.addEventListener('change', async (e) => 
   await api.setConfig({ markerColor: (e.target as HTMLInputElement).value })
 })
 document.getElementById('markerMode')!.addEventListener('change', async (e) => {
-  const mode = (e.target as HTMLSelectElement).value as '2d' | '3d' | 'both'
+  const mode = getCycleValue<MarkerMode>(e.currentTarget as HTMLElement)
   viewer.setUvMarkerMode(mode)
   updateMarkerTag()
   markProjectDirty()
@@ -1944,7 +1943,7 @@ document.getElementById('themeSelect')!.addEventListener('change', async (e) => 
   await api.setConfig({ uiTheme: theme, meshDefaultColor: meshColor })
 })
 document.getElementById('lightMode')!.addEventListener('change', async (e) => {
-  const mode = (e.target as HTMLSelectElement).value as LightingMode
+  const mode = getCycleValue<LightingMode>(e.currentTarget as HTMLElement)
   viewer.setLightingMode(mode)
   markProjectDirty()
   await api.setConfig({ lightingMode: mode })
@@ -2016,6 +2015,7 @@ document.getElementById('btnPaintClear')!.addEventListener('click', () => {
   const { w, h } = paintLayerSize(slot)
   paintLayers.ensure(slot, w, h)
   paintLayers.clearSlot(slot)
+  publisher.clearPaint(slot)
   viewer.setSlotPaintTexture(slot, paintLayers.getTexture(slot))
   texPanel.requestDraw()
 })
@@ -2033,29 +2033,18 @@ document.getElementById('btnPaintExport')!.addEventListener('click', async () =>
   log(t('paint.exported', { path }), 'ok')
 })
 
-{
-  const divider = document.querySelector('.vp-compare-divider') as HTMLElement
-  let dragging = false
-  divider.addEventListener('pointerdown', (e) => {
-    if (!viewer.getCompareActive()) return
-    dragging = true
-    divider.setPointerCapture(e.pointerId)
-    e.preventDefault()
-  })
-  divider.addEventListener('pointermove', (e) => {
-    if (!dragging) return
-    const wrap = document.querySelector('.viewport-wrap') as HTMLElement
-    const rect = wrap.getBoundingClientRect()
-    compareSplit = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
+bindCompareDivider({
+  divider: document.querySelector('.vp-compare-divider') as HTMLElement,
+  area: document.querySelector('.viewport-wrap') as HTMLElement,
+  isActive: () => viewer.getCompareActive(),
+  onSplit: (split) => {
+    compareSplit = split
     viewer.compareSplit = compareSplit
     texPanel.compareSplit = compareSplit
     syncCompareDivider()
     texPanel.requestDraw()
-  })
-  divider.addEventListener('pointerup', () => {
-    dragging = false
-  })
-}
+  }
+})
 document.getElementById('speed')!.addEventListener('input', (e) => {
   const v = Number((e.target as HTMLInputElement).value)
   viewer.speed = v
@@ -2175,7 +2164,7 @@ window.addEventListener(
     }
     if (isTypingTarget(e.target)) return
     if (e.code === 'Space' || e.key === ' ') {
-      if (e.repeat || hasModifier(e)) return
+      if (e.repeat || hasModifier(e) || isCycleControl(e.target)) return
       e.preventDefault()
       e.stopPropagation()
       togglePlay()
@@ -2699,6 +2688,31 @@ function applyRemoteStatus(status: RemoteStatus | null): void {
     ? t('remoteModal.clients', { clients: status.clients })
     : ''
   document.getElementById('remoteError')!.textContent = status?.error ?? ''
+  renderRemoteLastSend()
+}
+
+let remoteLastSend: RemotePublishInfo | null = null
+
+function renderRemoteLastSend(): void {
+  const el = document.getElementById('remoteLastSend')!
+  if (!remoteStatus?.running) {
+    el.textContent = ''
+    return
+  }
+  const info = remoteLastSend
+  el.textContent = info
+    ? t('remoteModal.lastSend', {
+        time: new Date(info.at).toLocaleTimeString(),
+        mesh: info.meshName ?? '-',
+        textures: info.textures,
+        paint: info.paintLayers
+      })
+    : t('remoteModal.lastSendNone')
+}
+
+function applyRemoteLastSend(info: RemotePublishInfo): void {
+  remoteLastSend = info
+  renderRemoteLastSend()
 }
 
 async function runRemoteAction(fn: () => Promise<RemoteStatus>): Promise<void> {
@@ -2748,6 +2762,7 @@ api.onRemoteStatus((s) => {
 
 function refreshAllTexts(): void {
   applyRemoteStatus(remoteStatus)
+  refreshViewCycleControls()
   updateStatusBar()
   updateMarkerTag()
   setPlayState(viewer.playing)

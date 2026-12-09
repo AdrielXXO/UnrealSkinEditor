@@ -127,6 +127,21 @@ export class PaintLayers {
     return next
   }
 
+  setLayerImage(slot: number, image: CanvasImageSource, width: number, height: number): void {
+    const layer = this.ensure(slot, width, height)
+    const { ctx, canvas } = layer
+    ctx.save()
+    ctx.globalCompositeOperation = 'copy'
+    ctx.imageSmoothingEnabled = false
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
+    ctx.restore()
+    layer.image = ctx.getImageData(0, 0, canvas.width, canvas.height)
+    layer.opaqueCount = this.countOpaque(layer.image)
+    layer.dirty = true
+    this.resetDirty(layer)
+    layer.texture.needsUpdate = true
+  }
+
   clearAll(): void {
     for (const layer of this.layers.values()) layer.texture.dispose()
     this.layers.clear()

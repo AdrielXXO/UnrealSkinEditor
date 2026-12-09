@@ -27,30 +27,21 @@ export function viewportWrapHtml(opts: { remote: boolean }): string {
         <div class="vp-compare-label right" data-i18n="viewer.mine">Mine</div>
         <div class="vp-compare-divider" title="Drag divider" data-i18n-title="viewer.dragDivider"></div>
       </div>
-      <div class="vp-overlay left">
-        <button id="btnReset" type="button" class="ib lg" title="Reset view (R)" data-i18n-title="viewer.reset">${icon('reset')}</button>
-        <button id="btnAutoRot" type="button" class="ib lg" title="Auto-rotate" data-i18n-title="viewer.autoRotate">${icon('rot')}</button>${viewCapture}
-        <label class="tool-toggle ib" title="Wireframe" data-i18n-title="viewer.wireframe"><input id="chkWire" type="checkbox" />${icon('wire')}</label>
-        <label class="tool-toggle ib" title="Grid" data-i18n-title="viewer.grid"><input id="chkGrid" type="checkbox" checked />${icon('grid')}</label>
-        <label class="tool-toggle ib" title="Background" data-i18n-title="viewer.background">${icon('bg')}<input id="bgColor" type="color" value="#000000" /></label>
-      </div>
-      <div class="vp-overlay right">
-        <label class="field"><span data-i18n="viewer.lighting">Lighting</span>
-          <select id="lightMode">
-            <option value="matte" data-i18n="lighting.matte">No shine (matte)</option>
-            <option value="shiny" data-i18n="lighting.shiny">Shiny</option>
-            <option value="unlit" data-i18n="lighting.unlit">Unlit (pure texture)</option>
-          </select>
-        </label>
-        <label class="field"><span data-i18n="viewer.filter">Filter</span>
-          <select id="texFilter">
-            <option value="soft" data-i18n="filter.soft">Smooth</option>
-            <option value="pixel" data-i18n="filter.pixel">Pixelated</option>
-          </select>
-        </label>
-        <span class="sep"></span>
-        <button id="btnCompare" type="button" class="ib" title="Compare original / mine (C)" data-i18n-title="viewer.compare" disabled>${icon('compare')}</button>
-        <label class="tool-toggle with-text" title="UV→3D marker" data-i18n-title="viewer.markerTitle"><input id="chkUvMarker" type="checkbox" checked />${icon('pin')} <span data-i18n="viewer.marker">Marker</span></label>
+      <div class="vp-overlays">
+        <div class="vp-overlay left">
+          <button id="btnReset" type="button" class="ib lg" title="Reset view (R)" data-i18n-title="viewer.reset">${icon('reset')}</button>
+          <button id="btnAutoRot" type="button" class="ib lg" title="Auto-rotate" data-i18n-title="viewer.autoRotate">${icon('rot')}</button>${viewCapture}
+          <label class="tool-toggle ib" title="Wireframe" data-i18n-title="viewer.wireframe"><input id="chkWire" type="checkbox" />${icon('wire')}</label>
+          <label class="tool-toggle ib" title="Grid" data-i18n-title="viewer.grid"><input id="chkGrid" type="checkbox" checked />${icon('grid')}</label>
+          <label class="tool-toggle ib" title="Background" data-i18n-title="viewer.background">${icon('bg')}<input id="bgColor" type="color" value="#000000" /></label>
+        </div>
+        <div class="vp-overlay right">
+          <span data-cycle="lightMode"></span>
+          <span data-cycle="texFilter"></span>
+          <span class="sep"></span>
+          <button id="btnCompare" type="button" class="ib" title="Compare original / mine (C)" data-i18n-title="viewer.compare" disabled>${icon('compare')}</button>
+          <label class="tool-toggle ib" title="UV→3D marker" data-i18n-title="viewer.markerTitle"><input id="chkUvMarker" type="checkbox" checked />${icon('pin')}</label>
+        </div>
       </div>
       ${hint}
       <div id="vpInfo">-</div>`

@@ -76,11 +76,6 @@ html.remote body {
   touch-action: none;
 }
 
-.remote-layout .vp-overlay {
-  flex-wrap: wrap;
-  max-width: calc(100% - 16px);
-}
-
 .remote-layout .vp-hint {
   max-width: 60%;
 }
@@ -126,6 +121,7 @@ html.remote body {
     calc(8px + env(safe-area-inset-left));
 }
 
+.remote-layout.tools-hidden .vp-overlays,
 .remote-layout.tools-hidden .vp-overlay,
 .remote-layout.tools-hidden .vp-hint,
 .remote-layout.tools-hidden #vpInfo,
@@ -134,12 +130,6 @@ html.remote body {
 }
 
 @media (max-width: 640px) {
-  .remote-layout .vp-overlay.right {
-    top: calc(16px + var(--h-ctrl-lg));
-    left: 8px;
-    right: auto;
-  }
-
   .remote-layout .transport .frame-slider-wrap {
     order: -1;
     flex: 1 1 100%;
@@ -176,5 +166,15 @@ html.remote body {
   .remote-layout input[type='checkbox'] {
     width: 20px;
     height: 20px;
+  }
+
+  /* más área para agarrar el divisor con el dedo */
+  .remote-layout .vp-compare-divider {
+    width: 28px;
+    margin-left: -14px;
+  }
+
+  .remote-layout .vp-compare-divider::before {
+    left: 13.5px;
   }
 }

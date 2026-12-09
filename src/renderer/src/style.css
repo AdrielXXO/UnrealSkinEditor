@@ -1001,26 +1001,29 @@ label.tool-toggle:hover {
   z-index: 2;
 }
 
-.vp-overlay.left {
+/* Si las dos barras no entran en una fila, la derecha baja sola debajo de la izquierda */
+.vp-overlays {
+  position: absolute;
+  top: 8px;
   left: 8px;
-}
-
-.vp-overlay.right {
   right: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 6px;
+  z-index: 2;
+  pointer-events: none;
 }
 
-.vp-overlay label.field {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--text-2);
-  font-size: var(--fs-label);
-}
-
-.vp-overlay label.tool-toggle.with-text {
-  width: auto;
-  padding: 0 8px;
-  gap: 4px;
+.vp-overlays > .vp-overlay {
+  position: static;
+  top: auto;
+  left: auto;
+  right: auto;
+  max-width: 100%;
+  flex-wrap: wrap;
+  pointer-events: auto;
 }
 
 .vp-hint {

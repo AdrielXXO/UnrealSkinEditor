@@ -13,6 +13,16 @@ import {
 
 export type MaterialModeKey = string
 
+export type ViewerImage = HTMLImageElement | HTMLCanvasElement | ImageBitmap
+
+export type ViewerSyncEvent =
+  | { kind: 'mesh'; data: MeshData }
+  | { kind: 'texUser'; slot: number; image: ViewerImage }
+  | { kind: 'texOriginal'; slot: number; image: ViewerImage }
+  | { kind: 'clearUser'; slot: number }
+  | { kind: 'clearAllUser' }
+  | { kind: 'hidden'; hidden: number[] }
+
 type TexturedMaterial = THREE.Material & {
   map: THREE.Texture | null
   wireframe: boolean
@@ -258,6 +268,13 @@ export class MeshViewer {
 
   onFrame?: (frame: number, total: number) => void
   onShaderFailure?: (msg: string) => void
+  onSync?: (ev: ViewerSyncEvent) => void
+  // setMesh limpia texturas por dentro: solo emite la llamada de afuera
+  private syncSuppress = 0
+
+  private emitSync(ev: ViewerSyncEvent): void {
+    if (this.syncSuppress === 0) this.onSync?.(ev)
+  }
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -623,6 +640,7 @@ export class MeshViewer {
     old?.dispose()
     this.textures.set(slot, this.makeTexFromImage(image))
     this.applySlotMap(slot)
+    this.emitSync({ kind: 'texUser', slot, image })
   }
 
   setSlotOriginalTexture(
@@ -633,12 +651,14 @@ export class MeshViewer {
     old?.dispose()
     this.originals.set(slot, this.makeTexFromImage(image))
     if (!this.textures.has(slot)) this.applySlotMap(slot)
+    this.emitSync({ kind: 'texOriginal', slot, image })
   }
 
   setSlotOriginalHidden(slot: number, hidden: boolean): void {
     if (hidden) this.hiddenOriginals.add(slot)
     else this.hiddenOriginals.delete(slot)
     this.applySlotMap(slot)
+    this.emitSync({ kind: 'hidden', hidden: [...this.hiddenOriginals] })
   }
 
   setAllOriginalsHidden(hidden: boolean): void {
@@ -651,6 +671,7 @@ export class MeshViewer {
     for (const g of this.groups) {
       if (!this.originals.has(g.textureIndex)) this.applySlotMap(g.textureIndex)
     }
+    this.emitSync({ kind: 'hidden', hidden: [...this.hiddenOriginals] })
   }
 
   clearSlotTexture(slot: number): void {
@@ -658,6 +679,7 @@ export class MeshViewer {
     old?.dispose()
     this.textures.delete(slot)
     this.applySlotMap(slot)
+    this.emitSync({ kind: 'clearUser', slot })
   }
 
   clearSlotTextures(): void {
@@ -675,9 +697,10 @@ export class MeshViewer {
         g.material.color.setHex(0xffffff)
         g.material.needsUpdate = true
       }
-      return
+    } else {
+      for (const slot of slots) this.applySlotMap(slot)
     }
-    for (const slot of slots) this.applySlotMap(slot)
+    this.emitSync({ kind: 'clearAllUser' })
   }
 
   private clearOriginals(): void {
@@ -687,8 +710,13 @@ export class MeshViewer {
   }
 
   setMesh(data: MeshData): void {
-    this.clearSlotTextures()
-    this.clearOriginals()
+    this.syncSuppress++
+    try {
+      this.clearSlotTextures()
+      this.clearOriginals()
+    } finally {
+      this.syncSuppress--
+    }
     this.clearMesh()
     this.clearUvMarkers()
     this.uvIndexCache.clear()
@@ -755,6 +783,7 @@ export class MeshViewer {
     this.applyRootScale()
     this.applyFrame(this.currentFrame())
     this.frameCamera()
+    this.emitSync({ kind: 'mesh', data })
   }
 
   getSequences(): MeshData['sequences'] {

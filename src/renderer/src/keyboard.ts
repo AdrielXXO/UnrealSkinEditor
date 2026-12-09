@@ -18,6 +18,11 @@ export function isTypingTarget(el: EventTarget | null): boolean {
   return false
 }
 
+/** Botón cíclico con foco: Espacio lo activa a él y no al atajo global. */
+export function isCycleControl(el: EventTarget | null): boolean {
+  return el instanceof HTMLElement && el.classList.contains('cycle-btn')
+}
+
 export function hasModifier(e: KeyboardEvent): boolean {
   return e.ctrlKey || e.altKey || e.metaKey
 }

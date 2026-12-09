@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { WebSocketServer, type WebSocket } from 'ws'
 import QRCode from 'qrcode'
 import { t } from '@shared/i18n'
+import { decodeRemoteHeader, type RemoteHeader } from '@shared/remoteProtocol'
 import type {
   AppConfig,
   Language,
@@ -49,12 +50,17 @@ type RemoteOpts = {
   onStatusChange?: (status: RemoteStatus) => void
 }
 
-type ClientMeta = { alive: boolean }
+type ClientMeta = { alive: boolean; pendingPaint: Map<string, Buffer> }
+
+const MAX_PUBLISH_BYTES = 64 * 1024 * 1024
+const BACKPRESSURE_BYTES = 8 * 1024 * 1024
+const PENDING_FLUSH_MS = 100
 
 let opts: RemoteOpts | null = null
 let server: http.Server | null = null
 let wss: WebSocketServer | null = null
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null
+let pendingTimer: ReturnType<typeof setInterval> | null = null
 let desiredEnabled = false
 let running = false
 let listenPort = 0
@@ -62,6 +68,8 @@ let urls: string[] = []
 let qrDataUrl = ''
 let lastError: string | null = null
 const clients = new Map<WebSocket, ClientMeta>()
+// Último estado publicado por el editor; vive solo en memoria
+const cache = new Map<string, Buffer>()
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -223,6 +231,148 @@ export function broadcastRemote(data: string | Buffer): void {
   for (const ws of clients.keys()) {
     if (ws.readyState === ws.OPEN) ws.send(data)
   }
+}
+
+function sendSafe(ws: WebSocket, data: Buffer): void {
+  if (ws.readyState !== ws.OPEN) return
+  try {
+    ws.send(data)
+  } catch {
+    /* ignore */
+  }
+}
+
+function cacheKeyFor(header: RemoteHeader): string | null {
+  const slot = header.slot
+  const hasSlot = typeof slot === 'number' && Number.isInteger(slot) && slot >= 0
+  switch (header.type) {
+    case 'mesh':
+      return 'mesh'
+    case 'hidden':
+      return 'hidden'
+    case 'texUser':
+    case 'clearUser':
+      return hasSlot ? `texUser:${slot}` : null
+    case 'texOriginal':
+      return hasSlot ? `texOriginal:${slot}` : null
+    case 'paint':
+    case 'paintClear':
+      return hasSlot ? `paint:${slot}` : null
+    case 'clearAllUser':
+      return 'texUser:*'
+    case 'paintClearAll':
+      return 'paint:*'
+    default:
+      return null
+  }
+}
+
+function deleteKeysWithPrefix(map: Map<string, Buffer>, prefix: string): void {
+  for (const k of [...map.keys()]) if (k.startsWith(prefix)) map.delete(k)
+}
+
+function stopPendingTimer(): void {
+  if (pendingTimer) {
+    clearInterval(pendingTimer)
+    pendingTimer = null
+  }
+}
+
+function flushPending(): void {
+  let left = false
+  for (const [ws, meta] of clients) {
+    if (meta.pendingPaint.size === 0) continue
+    if (ws.readyState !== ws.OPEN) {
+      meta.pendingPaint.clear()
+      continue
+    }
+    if (ws.bufferedAmount > BACKPRESSURE_BYTES) {
+      left = true
+      continue
+    }
+    for (const buf of meta.pendingPaint.values()) sendSafe(ws, buf)
+    meta.pendingPaint.clear()
+  }
+  if (!left) stopPendingTimer()
+}
+
+function ensurePendingTimer(): void {
+  if (!pendingTimer) pendingTimer = setInterval(flushPending, PENDING_FLUSH_MS)
+}
+
+function toArrayBuffer(data: ArrayBuffer | ArrayBufferView): ArrayBuffer | null {
+  if (data instanceof ArrayBuffer) return data
+  if (ArrayBuffer.isView(data)) {
+    const copy = new Uint8Array(data.byteLength)
+    copy.set(new Uint8Array(data.buffer, data.byteOffset, data.byteLength))
+    return copy.buffer
+  }
+  return null
+}
+
+export function publishRemote(data: ArrayBuffer | ArrayBufferView): void {
+  if (!running) return
+  const ab = toArrayBuffer(data)
+  if (!ab || ab.byteLength > MAX_PUBLISH_BYTES) return
+  let header: RemoteHeader
+  try {
+    header = decodeRemoteHeader(ab)
+  } catch {
+    return
+  }
+  if (!header || header.v !== 1) return
+  const key = cacheKeyFor(header)
+  if (!key) return
+  const buf = Buffer.from(ab)
+
+  switch (header.type) {
+    case 'mesh':
+      cache.clear()
+      cache.set(key, buf)
+      for (const meta of clients.values()) meta.pendingPaint.clear()
+      break
+    case 'clearUser':
+    case 'paintClear':
+      cache.delete(key)
+      if (header.type === 'paintClear') {
+        for (const meta of clients.values()) meta.pendingPaint.delete(key)
+      }
+      break
+    case 'clearAllUser':
+      deleteKeysWithPrefix(cache, 'texUser:')
+      break
+    case 'paintClearAll':
+      deleteKeysWithPrefix(cache, 'paint:')
+      for (const meta of clients.values()) meta.pendingPaint.clear()
+      break
+    default:
+      cache.set(key, buf)
+  }
+
+  for (const [ws, meta] of clients) {
+    if (ws.readyState !== ws.OPEN) continue
+    if (header.type === 'paint') {
+      if (ws.bufferedAmount > BACKPRESSURE_BYTES || meta.pendingPaint.size > 0) {
+        meta.pendingPaint.set(key, buf)
+        ensurePendingTimer()
+        continue
+      }
+    }
+    sendSafe(ws, buf)
+  }
+}
+
+function sendCacheTo(ws: WebSocket): void {
+  const send = (prefix: string): void => {
+    for (const [k, buf] of cache) if (k.startsWith(prefix)) sendSafe(ws, buf)
+  }
+  const mesh = cache.get('mesh')
+  if (mesh) sendSafe(ws, mesh)
+  send('texOriginal:')
+  send('texUser:')
+  const hidden = cache.get('hidden')
+  if (hidden) sendSafe(ws, hidden)
+  send('paint:')
 }
 
 function dropClients(): void {
@@ -396,7 +546,7 @@ function attachWs(req: http.IncomingMessage, socket: import('node:stream').Duple
       ws.close(4401, 'unauthorized')
       return
     }
-    clients.set(ws, { alive: true })
+    clients.set(ws, { alive: true, pendingPaint: new Map() })
     ws.on('pong', () => {
       const meta = clients.get(ws)
       if (meta) meta.alive = true
@@ -417,6 +567,7 @@ function attachWs(req: http.IncomingMessage, socket: import('node:stream').Duple
     } catch {
       /* ignore */
     }
+    sendCacheTo(ws)
     emitStatus()
   })
 }
@@ -499,7 +650,9 @@ export async function startRemoteServer(next: RemoteOpts): Promise<RemoteStatus>
 export async function stopRemoteServer(): Promise<RemoteStatus> {
   desiredEnabled = false
   stopHeartbeat()
+  stopPendingTimer()
   dropClients()
+  cache.clear()
   if (wss) {
     try {
       wss.close()

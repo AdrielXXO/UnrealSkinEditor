@@ -33,6 +33,14 @@ export const ICON_SPRITE = `<svg width="0" height="0" style="position:absolute" 
 <symbol id="i-fullscreen" viewBox="0 0 16 16"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></symbol>
 <symbol id="i-more" viewBox="0 0 16 16"><path d="M3 8h.01M8 8h.01M13 8h.01" stroke-width="2.5" stroke-linecap="round"/></symbol>
 <symbol id="i-sliders" viewBox="0 0 16 16"><path d="M2 4h12M2 8h12M2 12h12"/><rect x="9" y="2.5" width="2" height="3"/><rect x="4" y="6.5" width="2" height="3"/><rect x="10" y="10.5" width="2" height="3"/></symbol>
+<symbol id="i-light-matte" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5v11"/><path d="M8 6l2.7-2.7M8 9.5l4.5-4.5M8 13l5.4-5.4" stroke-width="1"/></symbol>
+<symbol id="i-light-shiny" viewBox="0 0 16 16"><circle cx="7" cy="9.5" r="5"/><path d="M4.5 9.5a2.5 2.5 0 0 1 2.5-2.5"/><path d="M13 .5l.9 1.6 1.6.9-1.6.9-.9 1.6-.9-1.6-1.6-.9 1.6-.9z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-light-unlit" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10"/><path d="M2 11l4-4 3 3 2-2 3 3"/><circle cx="11" cy="5.75" r="1"/></symbol>
+<symbol id="i-filter-soft" viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="3"/><path d="M4.5 8.5c1.2-2 2.3-2 3.5 0s2.3 2 3.5 0"/></symbol>
+<symbol id="i-filter-pixel" viewBox="0 0 16 16"><path d="M2 2h12v12H2zM2 6h12M2 10h12M6 2v12M10 2v12"/><path d="M2 2h4v4H2zM10 2h4v4h-4zM6 6h4v4H6zM2 10h4v4H2zM10 10h4v4h-4z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-marker-2d" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3.5"/><circle cx="8" cy="8" r="1.75" fill="currentColor" stroke="none"/><path d="M8 1v3M8 12v3M1 8h3M12 8h3"/></symbol>
+<symbol id="i-marker-3d" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><ellipse cx="8" cy="8" rx="6" ry="2.2"/><path d="M8 2a2.5 6 0 0 1 0 12"/></symbol>
+<symbol id="i-marker-both" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3.5"/><path d="M8 1v3M8 12v3M1 8h3M12 8h3"/><ellipse cx="8" cy="8" rx="3.5" ry="1.3" stroke-width="1"/><path d="M8 4.5a1.3 3.5 0 0 1 0 7" stroke-width="1"/></symbol>
 </defs></svg>`
 
 export function icon(name: string): string {

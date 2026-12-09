@@ -11,6 +11,7 @@ import { exportSkinPackage } from './exportSkin'
 import {
   getRemoteStatus,
   notifyPrefsChanged,
+  publishRemote,
   regenerateRemoteToken,
   startRemoteServer,
   stopRemoteServer
@@ -109,6 +110,8 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('remote:getStatus', () => getRemoteStatus())
+
+  ipcMain.on('remote:publish', (_e, buf: ArrayBuffer) => publishRemote(buf))
 
   ipcMain.handle('remote:setEnabled', async (_e, on: boolean) => {
     const enabled = !!on

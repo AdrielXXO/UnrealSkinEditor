@@ -49,6 +49,7 @@ export interface SkinEditorApi {
   remoteGetStatus: () => Promise<RemoteStatus>
   remoteSetEnabled: (on: boolean) => Promise<RemoteStatus>
   remoteRegenerateToken: () => Promise<RemoteStatus>
+  remotePublish: (buf: ArrayBuffer) => void
   onRemoteStatus: (cb: (status: RemoteStatus) => void) => () => void
 }
 
@@ -103,6 +104,7 @@ const api: SkinEditorApi = {
   remoteGetStatus: () => ipcRenderer.invoke('remote:getStatus'),
   remoteSetEnabled: (on) => ipcRenderer.invoke('remote:setEnabled', on),
   remoteRegenerateToken: () => ipcRenderer.invoke('remote:regenerateToken'),
+  remotePublish: (buf) => ipcRenderer.send('remote:publish', buf),
   onRemoteStatus: (cb) => {
     const handler = (_e: Electron.IpcRendererEvent, status: RemoteStatus): void => cb(status)
     ipcRenderer.on('remote:status', handler)

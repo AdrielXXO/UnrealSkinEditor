@@ -11,15 +11,22 @@ import {
   type Language,
   type LightingMode,
   type MarkerMode,
+  type MeshData,
+  type MeshTriangleData,
   type UiTheme
 } from '@shared/types'
 import { setI18nLanguage, t } from '@shared/i18n'
+import { decodeRemoteMessage, type RemoteHeader } from '@shared/remoteProtocol'
 import { applyStaticI18n } from '../i18nDom'
-import { hasModifier, isTypingTarget } from '../keyboard'
+import { hasModifier, isCycleControl, isTypingTarget } from '../keyboard'
 import { ICON_SPRITE, icon } from '../icons'
 import { MeshViewer } from '../viewer/MeshViewer'
 import { PaintLayers } from '../paint/PaintLayers'
 import { transportHtml, viewportWrapHtml } from '../ui/viewportHtml'
+import { getCycleValue, setCycleValue } from '../ui/cycleControl'
+import { mountViewCycleControls, refreshViewCycleControls, type TexFilter } from '../ui/viewCycleControls'
+import { bindCompareDivider } from '../ui/compareDivider'
+import { fillSequenceSelect } from '../ui/sequences'
 import { connectRemote, type RemoteHello, type RemoteSocketState } from './remoteSocket'
 import { bindTouchTwist } from './touchTwist'
 
@@ -125,13 +132,7 @@ app.innerHTML =
     <div class="fr"><span data-i18n="slot.meshColor">Untextured color</span>
       <div class="fr-inline"><input id="meshDefaultColor" type="color" value="#a0ff99" /><span class="hex-val" id="meshDefaultColorHex">#a0ff99</span></div>
     </div>
-    <div class="fr"><span data-i18n="marker.mode">Mode</span>
-      <select id="markerMode">
-        <option value="2d" data-i18n="marker.2d">Painted 2D</option>
-        <option value="3d" data-i18n="marker.3d">3D sphere</option>
-        <option value="both" data-i18n="marker.both">Both</option>
-      </select>
-    </div>
+    <div class="fr"><span data-cycle="markerMode"></span></div>
     <div class="fr"><span data-i18n="marker.color">Color</span>
       <div class="fr-inline"><input id="markerColor" type="color" value="#ff2a2a" /><span class="hex-val" id="markerColorHex">#ff2a2a</span></div>
     </div>
@@ -141,6 +142,7 @@ app.innerHTML =
   </div>
   ${transportHtml()}
 </div>`
+mountViewCycleControls()
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T
 
@@ -213,6 +215,7 @@ function updateBadge(): void {
 
 function refreshTexts(): void {
   applyStaticI18n()
+  refreshViewCycleControls()
   setPlayState(viewer.playing)
   updateBadge()
   updateFrameUi()
@@ -240,7 +243,7 @@ function applyTheme(theme: UiTheme): void {
 }
 
 function setMarkerMode(mode: MarkerMode): void {
-  $<HTMLSelectElement>('markerMode').value = mode
+  setCycleValue($('markerMode'), mode)
   viewer.setUvMarkerMode(mode)
 }
 
@@ -257,8 +260,14 @@ function setMarkerRadius(percent: number): void {
 }
 
 function setLighting(mode: LightingMode): void {
-  $<HTMLSelectElement>('lightMode').value = mode
+  setCycleValue($('lightMode'), mode)
   viewer.setLightingMode(mode)
+}
+
+function setTexFilter(filter: TexFilter): void {
+  setCycleValue($('texFilter'), filter)
+  viewer.setSoftFilter(filter === 'soft')
+  paintLayers.setSoftFilter(filter === 'soft')
 }
 
 function applyHello(msg: RemoteHello): void {
@@ -284,10 +293,7 @@ function applyStoredView(): void {
   $<HTMLInputElement>('chkGrid').checked = grid
   viewer.setGridVisible(grid)
   setLighting(view.lightingMode ?? 'matte')
-  const filter = view.texFilter ?? 'soft'
-  $<HTMLSelectElement>('texFilter').value = filter
-  viewer.setSoftFilter(filter === 'soft')
-  paintLayers.setSoftFilter(filter === 'soft')
+  setTexFilter(view.texFilter ?? 'soft')
   const speed = view.speed ?? 1
   $<HTMLInputElement>('speed').value = String(speed)
   viewer.speed = speed
@@ -336,13 +342,227 @@ function clearLoopRange(): void {
   updateFrameUi()
 }
 
+const compareDivider = document.querySelector('.vp-compare-divider') as HTMLElement
+
+function syncCompareDivider(): void {
+  compareDivider.style.left = `${viewer.compareSplit * 100}%`
+}
+
+function setCompareActive(on: boolean): void {
+  viewer.setCompareActive(on)
+  $('btnCompare').classList.toggle('on', on)
+  ;(document.querySelector('.vp-compare-ui') as HTMLElement).hidden = !on
+  syncCompareDivider()
+}
+
 function toggleCompare(): void {
   const btn = $<HTMLButtonElement>('btnCompare')
   if (btn.disabled) return
-  const on = !viewer.getCompareActive()
-  viewer.setCompareActive(on)
-  btn.classList.toggle('on', on)
-  ;(document.querySelector('.vp-compare-ui') as HTMLElement).hidden = !on
+  setCompareActive(!viewer.getCompareActive())
+}
+
+bindCompareDivider({
+  divider: compareDivider,
+  area: vpWrap,
+  isActive: () => viewer.getCompareActive(),
+  onSplit: (split) => {
+    viewer.compareSplit = split
+    syncCompareDivider()
+  }
+})
+
+// Estado recibido del editor. El viewer retiene cada ImageBitmap dentro de su
+// THREE.Texture (y lo vuelve a subir al cambiar el filtro): solo se cierran los
+// que se reemplazan o se borran.
+let meshRev = -1
+let meshEpoch = 0
+const latestSeq = new Map<string, number>()
+const userBitmaps = new Map<number, ImageBitmap>()
+const originalBitmaps = new Map<number, ImageBitmap>()
+
+function canCompare(): boolean {
+  if (!hasMesh) return false
+  for (const slot of userBitmaps.keys()) if (originalBitmaps.has(slot)) return true
+  return false
+}
+
+function syncCompareButton(): void {
+  const ok = canCompare()
+  $<HTMLButtonElement>('btnCompare').disabled = !ok
+  if (!ok && viewer.getCompareActive()) setCompareActive(false)
+}
+
+function replaceBitmap(map: Map<number, ImageBitmap>, slot: number, bmp: ImageBitmap | null): void {
+  const old = map.get(slot)
+  if (bmp) map.set(slot, bmp)
+  else map.delete(slot)
+  if (old && old !== bmp) old.close()
+}
+
+function closeBitmaps(map: Map<number, ImageBitmap>): void {
+  for (const bmp of map.values()) bmp.close()
+  map.clear()
+}
+
+function forgetSeqs(prefix: string, seq: number): void {
+  for (const key of latestSeq.keys()) if (key.startsWith(prefix)) latestSeq.set(key, seq)
+}
+
+function decodePng(part: ArrayBuffer): Promise<ImageBitmap> {
+  return createImageBitmap(new Blob([part], { type: 'image/png' }), {
+    premultiplyAlpha: 'none',
+    colorSpaceConversion: 'none'
+  })
+}
+
+function rebuildMesh(header: RemoteHeader, parts: ArrayBuffer[]): MeshData | null {
+  const meta = header.meta as Omit<MeshData, 'vertices' | 'triangles'> | undefined
+  if (!meta || typeof meta !== 'object' || parts.length < 3) return null
+  const vertices = new Float32Array(parts[0])
+  const idx = new Uint32Array(parts[1])
+  const uv = new Float32Array(parts[2])
+  const n = Math.min(Math.floor(idx.length / 5), Math.floor(uv.length / 6))
+  const triangles: MeshTriangleData[] = new Array(n)
+  for (let i = 0; i < n; i++) {
+    const a = i * 5
+    const b = i * 6
+    triangles[i] = {
+      vertexIndex1: idx[a],
+      vertexIndex2: idx[a + 1],
+      vertexIndex3: idx[a + 2],
+      flags: idx[a + 3],
+      textureIndex: idx[a + 4],
+      u1: uv[b],
+      v1: uv[b + 1],
+      u2: uv[b + 2],
+      v2: uv[b + 3],
+      u3: uv[b + 4],
+      v3: uv[b + 5]
+    }
+  }
+  return { ...meta, vertices, triangles }
+}
+
+function reapplyLocalView(): void {
+  viewer.setWireframe($<HTMLInputElement>('chkWire').checked)
+  viewer.setGridVisible($<HTMLInputElement>('chkGrid').checked)
+  viewer.setLightingMode(getCycleValue<LightingMode>($('lightMode')))
+  const soft = getCycleValue<TexFilter>($('texFilter')) === 'soft'
+  viewer.setSoftFilter(soft)
+  paintLayers.setSoftFilter(soft)
+  viewer.setUvMarkerMode(getCycleValue<MarkerMode>($('markerMode')))
+  viewer.setUvMarkerColor($<HTMLInputElement>('markerColor').value)
+  viewer.setUvMarkerRadius(Number($<HTMLInputElement>('markerRadius').value) || 3)
+  viewer.setUvMarkersVisible($<HTMLInputElement>('chkUvMarker').checked)
+  viewer.setMeshDefaultColor($<HTMLInputElement>('meshDefaultColor').value)
+  viewer.setDrawScale(Number($<HTMLInputElement>('drawScale').value) || 1)
+  viewer.speed = Number($<HTMLInputElement>('speed').value) || 1
+  viewer.loop = $<HTMLInputElement>('chkLoop').checked
+}
+
+function applyMesh(data: MeshData): void {
+  meshEpoch++
+  latestSeq.clear()
+  viewer.setMesh(data)
+  closeBitmaps(userBitmaps)
+  closeBitmaps(originalBitmaps)
+  paintLayers.clearAll()
+  viewer.clearPaintTextures()
+  hasMesh = true
+  const seqSel = $<HTMLSelectElement>('seqSelect')
+  viewer.setSequence(fillSequenceSelect(seqSel, data))
+  seqSel.disabled = false
+  reapplyLocalView()
+  syncCompareButton()
+  updateFrameUi()
+  updateWaiting()
+}
+
+async function applyImage(header: RemoteHeader, slot: number, part: ArrayBuffer): Promise<void> {
+  const epoch = meshEpoch
+  let bmp: ImageBitmap
+  try {
+    bmp = await decodePng(part)
+  } catch {
+    return
+  }
+  if (epoch !== meshEpoch || latestSeq.get(header.key) !== header.seq) {
+    bmp.close()
+    return
+  }
+  if (header.type === 'texUser') {
+    viewer.setSlotTexture(slot, bmp)
+    replaceBitmap(userBitmaps, slot, bmp)
+    syncCompareButton()
+  } else if (header.type === 'texOriginal') {
+    viewer.setSlotOriginalTexture(slot, bmp)
+    replaceBitmap(originalBitmaps, slot, bmp)
+    syncCompareButton()
+  } else {
+    paintLayers.setLayerImage(slot, bmp, bmp.width, bmp.height)
+    bmp.close()
+    viewer.setSlotPaintTexture(slot, paintLayers.getTexture(slot))
+  }
+}
+
+function onRemoteBinary(buf: ArrayBuffer): void {
+  let header: RemoteHeader
+  let parts: ArrayBuffer[]
+  try {
+    ;({ header, parts } = decodeRemoteMessage(buf))
+  } catch {
+    return
+  }
+  if (!header || header.v !== 1 || typeof header.key !== 'string') return
+  if (header.type === 'mesh') {
+    let data: MeshData | null = null
+    try {
+      data = rebuildMesh(header, parts)
+    } catch {
+      data = null
+    }
+    if (!data) return
+    meshRev = header.meshRev
+    applyMesh(data)
+    latestSeq.set(header.key, header.seq)
+    return
+  }
+  if (header.meshRev !== meshRev) return
+  latestSeq.set(header.key, header.seq)
+  const slot = typeof header.slot === 'number' ? header.slot : null
+  switch (header.type) {
+    case 'texUser':
+    case 'texOriginal':
+    case 'paint':
+      if (slot != null && parts[0]) void applyImage(header, slot, parts[0])
+      break
+    case 'clearUser':
+      if (slot == null) break
+      viewer.clearSlotTexture(slot)
+      replaceBitmap(userBitmaps, slot, null)
+      syncCompareButton()
+      break
+    case 'clearAllUser':
+      forgetSeqs('texUser:', header.seq)
+      viewer.clearSlotTextures()
+      closeBitmaps(userBitmaps)
+      syncCompareButton()
+      break
+    case 'hidden':
+      viewer.setAllOriginalsHidden(false)
+      for (const s of header.hidden ?? []) viewer.setSlotOriginalHidden(s, true)
+      break
+    case 'paintClear':
+      if (slot == null) break
+      paintLayers.clearSlot(slot)
+      viewer.setSlotPaintTexture(slot, null)
+      break
+    case 'paintClearAll':
+      forgetSeqs('paint:', header.seq)
+      paintLayers.clearAll()
+      viewer.clearPaintTextures()
+      break
+  }
 }
 
 // Barra superior
@@ -390,12 +610,12 @@ $('bgColor').addEventListener('input', (e) => {
   saveView({ bg: hex })
 })
 $('lightMode').addEventListener('change', (e) => {
-  const mode = (e.target as HTMLSelectElement).value as LightingMode
+  const mode = getCycleValue<LightingMode>(e.currentTarget as HTMLElement)
   viewer.setLightingMode(mode)
   saveView({ lightingMode: mode })
 })
 $('texFilter').addEventListener('change', (e) => {
-  const filter = (e.target as HTMLSelectElement).value === 'pixel' ? 'pixel' : 'soft'
+  const filter = getCycleValue<TexFilter>(e.currentTarget as HTMLElement) === 'pixel' ? 'pixel' : 'soft'
   viewer.setSoftFilter(filter === 'soft')
   paintLayers.setSoftFilter(filter === 'soft')
   saveView({ texFilter: filter })
@@ -457,7 +677,7 @@ $('meshDefaultColor').addEventListener('input', (e) => {
   saveView({ meshDefaultColor: hex })
 })
 $('markerMode').addEventListener('change', (e) => {
-  const mode = (e.target as HTMLSelectElement).value as MarkerMode
+  const mode = getCycleValue<MarkerMode>(e.currentTarget as HTMLElement)
   viewer.setUvMarkerMode(mode)
   saveView({ markerMode: mode })
 })
@@ -477,7 +697,7 @@ window.addEventListener(
   (e) => {
     if (isTypingTarget(e.target)) return
     if (e.code === 'Space' || e.key === ' ') {
-      if (e.repeat || hasModifier(e)) return
+      if (e.repeat || hasModifier(e) || isCycleControl(e.target)) return
       e.preventDefault()
       togglePlay()
       return
@@ -546,6 +766,7 @@ if (!token) {
     onPrefs: (msg) => {
       applyTheme(msg.uiTheme)
       applyLanguage(msg.language)
-    }
+    },
+    onBinary: (buf) => onRemoteBinary(buf)
   })
 }
