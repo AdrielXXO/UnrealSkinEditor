@@ -78,8 +78,10 @@ app.innerHTML = `
       <button id="btnLoadTexture" type="button" class="primary">Cargar textura…</button>
       <label><input id="chkUv" type="checkbox" checked /> UV</label>
       <label><input id="chkUvOutline" type="checkbox" checked /> Borde</label>
-      <label><input id="chkUvMarker" type="checkbox" checked /> Marcador 3D</label>
+      <label><input id="chkUvMarker" type="checkbox" checked /> Marcador</label>
       <label>Color marcador <input id="markerColor" type="color" value="#ff2a2a" /></label>
+      <label>Modo <select id="markerMode"><option value="2d">2D pintado</option><option value="3d">3D esfera</option><option value="both">Ambos</option></select></label>
+      <label>Radio <input id="markerRadius" type="range" min="0.5" max="12" step="0.5" value="3" /><span id="markerRadiusVal">3%</span></label>
       <input id="uvColor" type="color" value="#00e5ff" />
       <label>Opac. <input id="uvOpacity" type="range" min="0" max="1" step="0.05" value="0.85" /></label>
       <select id="uvSize">
@@ -250,6 +252,14 @@ async function refreshConfig(): Promise<void> {
   const meshColorInput = document.getElementById('meshDefaultColor') as HTMLInputElement
   meshColorInput.value = cfg.meshDefaultColor
   viewer.setMeshDefaultColor(cfg.meshDefaultColor)
+  const modeSel = document.getElementById('markerMode') as HTMLSelectElement
+  modeSel.value = cfg.markerMode
+  viewer.setUvMarkerMode(cfg.markerMode)
+  const radiusInput = document.getElementById('markerRadius') as HTMLInputElement
+  radiusInput.value = String(cfg.markerRadius)
+  document.getElementById('markerRadiusVal')!.textContent = `${cfg.markerRadius}%`
+  texPanel.markerRadius = cfg.markerRadius
+  viewer.setUvMarkerRadius(cfg.markerRadius)
   texPanel.draw()
 }
 
@@ -532,6 +542,21 @@ document.getElementById('markerColor')!.addEventListener('input', (e) => {
 })
 document.getElementById('markerColor')!.addEventListener('change', async (e) => {
   await api.setConfig({ markerColor: (e.target as HTMLInputElement).value })
+})
+document.getElementById('markerMode')!.addEventListener('change', async (e) => {
+  const mode = (e.target as HTMLSelectElement).value as '2d' | '3d' | 'both'
+  viewer.setUvMarkerMode(mode)
+  await api.setConfig({ markerMode: mode })
+})
+document.getElementById('markerRadius')!.addEventListener('input', (e) => {
+  const percent = Number((e.target as HTMLInputElement).value)
+  document.getElementById('markerRadiusVal')!.textContent = `${percent}%`
+  texPanel.markerRadius = percent
+  viewer.setUvMarkerRadius(percent)
+  texPanel.draw()
+})
+document.getElementById('markerRadius')!.addEventListener('change', async (e) => {
+  await api.setConfig({ markerRadius: Number((e.target as HTMLInputElement).value) })
 })
 document.getElementById('meshDefaultColor')!.addEventListener('input', (e) => {
   viewer.setMeshDefaultColor((e.target as HTMLInputElement).value)

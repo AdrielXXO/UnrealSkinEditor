@@ -43,6 +43,7 @@ export class TexturePanel {
   uvOutline = true
   showUvMarker = true
   markerColor = '#ff2a2a'
+  markerRadius = 3
   uvColor = '#00e5ff'
   uvOpacity = 0.85
   private zoom = 1
@@ -290,11 +291,12 @@ export class TexturePanel {
       this.ctx.restore()
     }
 
+    const markerR = Math.max(4, (this.markerRadius / 100) * Math.max(dw, dh))
     if (this.showUvMarker && this.hoverUv) {
       this.drawMarkerDot(
         x + (this.hoverUv.u / 256) * dw,
         y + (this.hoverUv.v / 256) * dh,
-        4,
+        markerR * 0.85,
         true
       )
     }
@@ -302,7 +304,7 @@ export class TexturePanel {
       this.drawMarkerDot(
         x + (this.pinnedUv.u / 256) * dw,
         y + (this.pinnedUv.v / 256) * dh,
-        5,
+        markerR,
         false
       )
     }

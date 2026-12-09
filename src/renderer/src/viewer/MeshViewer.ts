@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { TrackballControls } from 'three/examples/jsm/controls/TrackballControls.js'
-import type { LightingMode, MeshData, MeshTriangleData } from '@shared/types'
+import type { LightingMode, MarkerMode, MeshData, MeshTriangleData } from '@shared/types'
 import {
   buildUvIndex,
   flagSet,
@@ -44,6 +44,17 @@ function contrastRing(hex: string): number {
   const b = (n & 255) / 255
   const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
   return luma < 0.6 ? 0xffffff : 0x000000
+}
+
+function textureImageSize(
+  image: HTMLImageElement | HTMLCanvasElement | ImageBitmap
+): { w: number; h: number } {
+  if (image instanceof HTMLCanvasElement) return { w: image.width, h: image.height }
+  if (typeof ImageBitmap !== 'undefined' && image instanceof ImageBitmap) {
+    return { w: image.width, h: image.height }
+  }
+  const img = image as HTMLImageElement
+  return { w: img.naturalWidth || img.width, h: img.naturalHeight || img.height }
 }
 
 interface GroupBuild {
@@ -112,9 +123,13 @@ export class MeshViewer {
 
   private uvIndexCache = new Map<number, UvIndex>()
   private markersVisible = true
+  private markerMode: MarkerMode = '2d'
   private markerColorHex = '#ff2a2a'
   private hoverHits: UvHit[] = []
   private pinHits: UvHit[] = []
+  private hoverUvActive = false
+  private pinUvActive = false
+  private activeMarkSlot = -1
   private hoverGroup = new THREE.Group()
   private pinGroup = new THREE.Group()
   private hoverPool: MarkerItem[] = []
@@ -126,6 +141,18 @@ export class MeshViewer {
   private pinRingMat!: THREE.MeshBasicMaterial
   private sphereGeo!: THREE.SphereGeometry
   private ringGeo!: THREE.RingGeometry
+
+  private markHover = { value: new THREE.Vector4(0, 0, 0, 0) }
+  private markPin = { value: new THREE.Vector4(0, 0, 0, 0) }
+  private markColor = { value: new THREE.Color(0xff2a2a) }
+  private markRing = { value: new THREE.Color(0xffffff) }
+  private markRadius = { value: 0.03 }
+  private markSlot = { value: -1 }
+  private markOn = { value: 1 }
+  private slotUniformCache = new Map<
+    number,
+    { uSlotId: { value: number }; uTexSize: { value: THREE.Vector2 } }
+  >()
 
   private onKeyDown = (e: KeyboardEvent): void => this.handleKeyDown(e)
   private onKeyUp = (e: KeyboardEvent): void => this.handleKeyUp(e)
@@ -255,6 +282,117 @@ export class MeshViewer {
     this.pinSolidMat.color.copy(c)
     this.pinGhostMat.color.copy(c)
     this.pinRingMat.color.setHex(contrastRing(hex))
+    this.markColor.value.copy(c)
+    this.markRing.value.setHex(contrastRing(hex))
+  }
+
+  setUvMarkerMode(mode: MarkerMode): void {
+    this.markerMode = mode
+    this.syncMarkOn()
+    if (mode === '2d' || !this.meshData || this.activeMarkSlot < 0) {
+      if (mode === '2d') {
+        this.hoverHits = []
+        this.pinHits = []
+      }
+    } else {
+      const idx = this.getUvIndex(this.activeMarkSlot)
+      if (this.hoverUvActive) {
+        this.hoverHits = queryUvIndex(
+          idx,
+          this.meshData,
+          this.markHover.value.x * 256,
+          this.markHover.value.y * 256,
+          MAX_MARKERS
+        )
+      }
+      if (this.pinUvActive) {
+        this.pinHits = queryUvIndex(
+          idx,
+          this.meshData,
+          this.markPin.value.x * 256,
+          this.markPin.value.y * 256,
+          MAX_MARKERS
+        )
+      }
+    }
+    this.updateMarkerVisibility()
+    this.updateMarkerPositions()
+  }
+
+  setUvMarkerRadius(percent: number): void {
+    this.markRadius.value = percent / 100
+  }
+
+  private syncMarkOn(): void {
+    this.markOn.value = this.markersVisible && this.markerMode !== '3d' ? 1 : 0
+  }
+
+  private slotUniforms(slot: number): {
+    uSlotId: { value: number }
+    uTexSize: { value: THREE.Vector2 }
+  } {
+    let u = this.slotUniformCache.get(slot)
+    if (!u) {
+      u = {
+        uSlotId: { value: slot },
+        uTexSize: { value: new THREE.Vector2(256, 256) }
+      }
+      this.slotUniformCache.set(slot, u)
+    }
+    return u
+  }
+
+  private patchUvMarkShader(material: THREE.Material, textureIndex: number): void {
+    const slotU = this.slotUniforms(textureIndex)
+    const shared = {
+      uMarkHover: this.markHover,
+      uMarkPin: this.markPin,
+      uMarkColor: this.markColor,
+      uMarkRing: this.markRing,
+      uMarkRadius: this.markRadius,
+      uMarkSlot: this.markSlot,
+      uMarkOn: this.markOn,
+      uSlotId: slotU.uSlotId,
+      uTexSize: slotU.uTexSize
+    }
+    material.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, shared)
+      shader.fragmentShader =
+        `
+uniform vec4 uMarkHover;
+uniform vec4 uMarkPin;
+uniform vec3 uMarkColor;
+uniform vec3 uMarkRing;
+uniform float uMarkRadius;
+uniform float uMarkSlot;
+uniform float uMarkOn;
+uniform float uSlotId;
+uniform vec2 uTexSize;
+` + shader.fragmentShader
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <opaque_fragment>',
+        `
+float markDisc(vec4 m, float rpx) {
+  if (m.z < 0.5) return 0.0;
+  float d = length((vMapUv - m.xy) * uTexSize);
+  float soft = max(rpx * 0.35, 1.0);
+  return 1.0 - smoothstep(rpx - soft, rpx, d);
+}
+if (uMarkOn > 0.5 && abs(uMarkSlot - uSlotId) < 0.5) {
+  float rpx = uMarkRadius * max(uTexSize.x, uTexSize.y);
+  float h = markDisc(uMarkHover, rpx) * 0.65;
+  float p = markDisc(uMarkPin, rpx);
+  float ring = p > 0.0
+    ? smoothstep(rpx * 0.78, rpx * 0.9, length((vMapUv - uMarkPin.xy) * uTexSize)) * p
+    : 0.0;
+  outgoingLight = mix(outgoingLight, uMarkColor, max(h, p * 0.92));
+  outgoingLight = mix(outgoingLight, uMarkRing, ring * 0.9);
+}
+#include <opaque_fragment>
+`
+      )
+    }
+    material.customProgramCacheKey = () => 'uvmark1'
   }
 
   private createMaterial(flags: Set<string>, textureIndex: number): THREE.Material {
@@ -269,17 +407,20 @@ export class MeshViewer {
         flags.has('Translucent') || flags.has('Modulated') || flags.has('AlphaBlend'),
       alphaTest: flags.has('Masked') ? 0.5 : 0
     }
+    let mat: THREE.Material
     if (this.lightingMode === 'unlit') {
-      return new THREE.MeshBasicMaterial(common)
-    }
-    if (this.lightingMode === 'shiny') {
-      return new THREE.MeshStandardMaterial({
+      mat = new THREE.MeshBasicMaterial(common)
+    } else if (this.lightingMode === 'shiny') {
+      mat = new THREE.MeshStandardMaterial({
         ...common,
         metalness: 0.05,
         roughness: 0.75
       })
+    } else {
+      mat = new THREE.MeshLambertMaterial(common)
     }
-    return new THREE.MeshLambertMaterial(common)
+    this.patchUvMarkShader(mat, textureIndex)
+    return mat
   }
 
   setSoftFilter(v: boolean): void {
@@ -312,6 +453,8 @@ export class MeshViewer {
     tex.generateMipmaps = true
     tex.needsUpdate = true
     this.textures.set(slot, tex)
+    const size = textureImageSize(image)
+    this.slotUniforms(slot).uTexSize.value.set(size.w || 256, size.h || 256)
     for (const g of this.groups) {
       if (g.textureIndex === slot) {
         g.material.map = tex
@@ -325,6 +468,7 @@ export class MeshViewer {
     const old = this.textures.get(slot)
     old?.dispose()
     this.textures.delete(slot)
+    this.slotUniforms(slot).uTexSize.value.set(256, 256)
     for (const g of this.groups) {
       if (g.textureIndex === slot) {
         g.material.map = this.placeholderTex
@@ -337,6 +481,10 @@ export class MeshViewer {
   clearSlotTextures(): void {
     for (const tex of this.textures.values()) tex.dispose()
     this.textures.clear()
+    for (const u of this.slotUniformCache.values()) {
+      u.uTexSize.value.set(256, 256)
+    }
+    this.resetMarkUniforms()
     for (const g of this.groups) {
       g.material.map = this.placeholderTex
       g.material.color.setHex(0xffffff)
@@ -473,8 +621,8 @@ export class MeshViewer {
 
   setUvMarkersVisible(v: boolean): void {
     this.markersVisible = v
-    this.hoverGroup.visible = v && this.hoverHits.length > 0
-    this.pinGroup.visible = v && this.pinHits.length > 0
+    this.syncMarkOn()
+    this.updateMarkerVisibility()
   }
 
   setUvMarker(
@@ -482,12 +630,37 @@ export class MeshViewer {
     slot: number,
     uv: { u: number; v: number } | null
   ): void {
-    if (!this.meshData || uv == null) {
+    const markVec = kind === 'hover' ? this.markHover : this.markPin
+    if (uv == null) {
+      markVec.value.set(0, 0, 0, 0)
+      if (kind === 'hover') {
+        this.hoverHits = []
+        this.hoverUvActive = false
+      } else {
+        this.pinHits = []
+        this.pinUvActive = false
+      }
+      if (!this.hoverUvActive && !this.pinUvActive) {
+        this.activeMarkSlot = -1
+        this.markSlot.value = -1
+      }
+      this.updateMarkerVisibility()
+      return
+    }
+
+    markVec.value.set(uv.u / 256, uv.v / 256, 1, 0)
+    if (kind === 'hover') this.hoverUvActive = true
+    else this.pinUvActive = true
+    this.activeMarkSlot = slot
+    this.markSlot.value = slot
+
+    if (!this.meshData || this.markerMode === '2d') {
       if (kind === 'hover') this.hoverHits = []
       else this.pinHits = []
       this.updateMarkerVisibility()
       return
     }
+
     const idx = this.getUvIndex(slot)
     const hits = queryUvIndex(idx, this.meshData, uv.u, uv.v, MAX_MARKERS)
     if (kind === 'hover') this.hoverHits = hits
@@ -586,15 +759,26 @@ export class MeshViewer {
     this.pinRingMat.dispose()
   }
 
+  private resetMarkUniforms(): void {
+    this.markHover.value.set(0, 0, 0, 0)
+    this.markPin.value.set(0, 0, 0, 0)
+    this.markSlot.value = -1
+    this.hoverUvActive = false
+    this.pinUvActive = false
+    this.activeMarkSlot = -1
+  }
+
   private clearUvMarkers(): void {
     this.hoverHits = []
     this.pinHits = []
+    this.resetMarkUniforms()
     this.updateMarkerVisibility()
   }
 
   private updateMarkerVisibility(): void {
-    this.hoverGroup.visible = this.markersVisible && this.hoverHits.length > 0
-    this.pinGroup.visible = this.markersVisible && this.pinHits.length > 0
+    const show3d = this.markersVisible && this.markerMode !== '2d'
+    this.hoverGroup.visible = show3d && this.hoverHits.length > 0
+    this.pinGroup.visible = show3d && this.pinHits.length > 0
   }
 
   private getUvIndex(slot: number): UvIndex {

@@ -5,9 +5,11 @@ import { assertOutsideGameDir } from './assertOutsideGameDir'
 import {
   DEFAULT_GAME_DIR,
   LIGHTING_MODES,
+  MARKER_MODES,
   UI_THEMES,
   type AppConfig,
   type LightingMode,
+  type MarkerMode,
   type UiTheme
 } from '@shared/types'
 
@@ -29,8 +31,20 @@ function parseUiTheme(v: unknown): UiTheme {
     : 'unreal'
 }
 
+function parseMarkerMode(v: unknown): MarkerMode {
+  return typeof v === 'string' && (MARKER_MODES as string[]).includes(v)
+    ? (v as MarkerMode)
+    : '2d'
+}
+
 function parseHexColor(v: unknown, fallback: string): string {
   return typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : fallback
+}
+
+function parseMarkerRadius(v: unknown): number {
+  const n = typeof v === 'number' ? v : Number(v)
+  if (!Number.isFinite(n)) return 3
+  return Math.min(12, Math.max(0.5, n))
 }
 
 export function loadConfig(): AppConfig {
@@ -40,7 +54,9 @@ export function loadConfig(): AppConfig {
     lightingMode: 'matte',
     uiTheme: 'unreal',
     markerColor: '#ff2a2a',
-    meshDefaultColor: '#a0a0a0'
+    meshDefaultColor: '#a0a0a0',
+    markerMode: '2d',
+    markerRadius: 3
   }
   try {
     const raw = fs.readFileSync(configPath(), 'utf8')
@@ -54,7 +70,9 @@ export function loadConfig(): AppConfig {
       lightingMode: parseLightingMode(parsed.lightingMode),
       uiTheme: parseUiTheme(parsed.uiTheme),
       markerColor: parseHexColor(parsed.markerColor, defaults.markerColor),
-      meshDefaultColor: parseHexColor(parsed.meshDefaultColor, defaults.meshDefaultColor)
+      meshDefaultColor: parseHexColor(parsed.meshDefaultColor, defaults.meshDefaultColor),
+      markerMode: parseMarkerMode(parsed.markerMode),
+      markerRadius: parseMarkerRadius(parsed.markerRadius)
     }
   } catch {
     return defaults

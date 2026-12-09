@@ -27,6 +27,8 @@ export type LightingMode = 'matte' | 'shiny' | 'unlit'
 
 export type UiTheme = 'unreal' | 'classic'
 
+export type MarkerMode = '2d' | '3d' | 'both'
+
 export interface AppConfig {
   gameDir: string
   lastExportDir: string | null
@@ -34,10 +36,13 @@ export interface AppConfig {
   uiTheme: UiTheme
   markerColor: string
   meshDefaultColor: string
+  markerMode: MarkerMode
+  markerRadius: number
 }
 
 export const LIGHTING_MODES: LightingMode[] = ['matte', 'shiny', 'unlit']
 export const UI_THEMES: UiTheme[] = ['unreal', 'classic']
+export const MARKER_MODES: MarkerMode[] = ['2d', '3d', 'both']
 
 export interface PackageMeshSummary {
   objectName: string
