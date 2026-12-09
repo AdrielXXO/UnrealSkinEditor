@@ -25,6 +25,7 @@ export const ICON_SPRITE = `<svg width="0" height="0" style="position:absolute" 
 <symbol id="i-compare" viewBox="0 0 16 16"><path d="M2 2.5h5v11H2zM9 2.5h5v11H9zM8 2v12"/></symbol>
 <symbol id="i-brush" viewBox="0 0 16 16"><path d="M9.5 2.5l4 4-7 7H2.5v-4z"/><path d="M8.5 3.5l4 4"/></symbol>
 <symbol id="i-eraser" viewBox="0 0 16 16"><path d="M4.5 10.5l6-6 3 3-6 6H3.5z"/><path d="M3.5 13.5h9"/></symbol>
+<symbol id="i-pointer" viewBox="0 0 16 16"><path d="M4 2.5v10l3-2 2 4.5 1.5-.6-2-4.5H12z"/></symbol>
 </defs></svg>`
 
 export function icon(name: string): string {

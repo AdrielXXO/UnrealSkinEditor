@@ -1,6 +1,6 @@
 import type { MeshData, MeshTriangleData } from '@shared/types'
 import { bindFileDropZone } from '../fileDrop'
-import type { PaintTool } from '../paint/PaintLayers'
+import type { PaintShape, PaintTool } from '../paint/PaintLayers'
 import { decodeTga } from './tga'
 
 export type SlotImage = HTMLImageElement | HTMLCanvasElement
@@ -72,9 +72,17 @@ export class TexturePanel {
   compareActive = false
   compareSplit = 0.5
   paintTool: PaintTool = 'none'
+  paintSize = 8
+  paintColor = '#ff3344'
+  paintShape: PaintShape = 'circle'
+  followMode = false
   private draggingSplit = false
   private painting = false
   private panning = false
+  private paintWasOutside = false
+  private followAnim: number | null = null
+  private followTargetX = 0
+  private followTargetY = 0
 
   onSlotChange?: (slot: number) => void
   onDropTexture?: (slot: number, filePath: string, fileCount: number) => void
@@ -84,10 +92,12 @@ export class TexturePanel {
   onUvHover?: (uv: { u: number; v: number } | null) => void
   onUvPin?: (uv: { u: number; v: number } | null) => void
   getPaintCanvas?: (slot: number) => HTMLCanvasElement | null
+  getPaintLayerSize?: (slot: number) => { w: number; h: number }
   onCompareSplit?: (split: number) => void
-  onPaintStrokeBegin?: (slot: number, u: number, v: number) => void
-  onPaintStrokeMove?: (slot: number, u: number, v: number) => void
-  onPaintStrokeEnd?: (slot: number) => void
+  onPaintGestureBegin?: () => void
+  onPaintPoint?: (slot: number, u01: number, v01: number, connect: boolean) => void
+  onPaintBreak?: () => void
+  onPaintGestureEnd?: () => void
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
@@ -154,6 +164,7 @@ export class TexturePanel {
     this.zoom = 1
     this.panX = 0
     this.panY = 0
+    this.cancelFollowAnim()
     this.clearPin()
     this.hoverUv = null
     this.onUvHover?.(null)
@@ -403,6 +414,63 @@ export class TexturePanel {
     return !!(s?.original && s.image)
   }
 
+  setHoverUv(uv: { u: number; v: number } | null): void {
+    this.hoverUv = uv
+    this.requestDraw()
+  }
+
+  centerOnUv(u: number, v: number, smooth = true): void {
+    const { dw, dh } = this.imageRectWithoutPan()
+    const tx = dw * (0.5 - u / 256)
+    const ty = dh * (0.5 - v / 256)
+    const reduce =
+      typeof matchMedia === 'function' &&
+      matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (!smooth || reduce) {
+      this.cancelFollowAnim()
+      this.panX = tx
+      this.panY = ty
+      this.requestDraw()
+      return
+    }
+    this.followTargetX = tx
+    this.followTargetY = ty
+    if (this.followAnim != null) return
+    const step = (): void => {
+      const dx = this.followTargetX - this.panX
+      const dy = this.followTargetY - this.panY
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) {
+        this.panX = this.followTargetX
+        this.panY = this.followTargetY
+        this.followAnim = null
+        this.requestDraw()
+        return
+      }
+      this.panX += dx * 0.25
+      this.panY += dy * 0.25
+      this.requestDraw()
+      this.followAnim = requestAnimationFrame(step)
+    }
+    this.followAnim = requestAnimationFrame(step)
+  }
+
+  private cancelFollowAnim(): void {
+    if (this.followAnim != null) {
+      cancelAnimationFrame(this.followAnim)
+      this.followAnim = null
+    }
+  }
+
+  private imageRectWithoutPan(): { dw: number; dh: number } {
+    const w = this.canvas.clientWidth
+    const h = this.canvas.clientHeight
+    const img = this.getDisplayImage()
+    const base = img ? Math.min(w, h) * 0.85 : Math.min(w, h) * 0.7
+    const size = img ? imageSize(img) : { width: 256, height: 256 }
+    const scale = (base / Math.max(size.width, size.height)) * this.zoom
+    return { dw: size.width * scale, dh: size.height * scale }
+  }
+
   draw(): void {
     const w = this.canvas.clientWidth
     const h = this.canvas.clientHeight
@@ -457,7 +525,17 @@ export class TexturePanel {
 
     const paint = this.getPaintCanvas?.(this.selectedSlot)
     if (paint) {
-      this.ctx.drawImage(paint, x, y, dw, dh)
+      if (comparing) {
+        const splitX = x + dw * this.compareSplit
+        this.ctx.save()
+        this.ctx.beginPath()
+        this.ctx.rect(splitX, y, Math.max(0, x + dw - splitX), dh)
+        this.ctx.clip()
+        this.ctx.drawImage(paint, x, y, dw, dh)
+        this.ctx.restore()
+      } else {
+        this.ctx.drawImage(paint, x, y, dw, dh)
+      }
     }
 
     if (this.showUv) {
@@ -467,16 +545,21 @@ export class TexturePanel {
       this.ctx.restore()
     }
 
-    const markerR = Math.max(4, (this.markerRadius / 100) * Math.max(dw, dh))
-    if (this.showUvMarker && this.hoverUv) {
-      this.drawMarkerDot(
-        x + (this.hoverUv.u / 256) * dw,
-        y + (this.hoverUv.v / 256) * dh,
-        markerR * 0.85,
-        true
-      )
+    if (this.paintTool !== 'none' && this.hoverUv) {
+      this.drawPaintCursor(x, y, dw, dh, this.hoverUv.u, this.hoverUv.v)
+    } else {
+      const markerR = Math.max(4, (this.markerRadius / 100) * Math.max(dw, dh))
+      if (this.showUvMarker && this.hoverUv) {
+        this.drawMarkerDot(
+          x + (this.hoverUv.u / 256) * dw,
+          y + (this.hoverUv.v / 256) * dh,
+          markerR * 0.85,
+          true
+        )
+      }
     }
     if (this.showUvMarker && this.pinnedUv) {
+      const markerR = Math.max(4, (this.markerRadius / 100) * Math.max(dw, dh))
       this.drawMarkerDot(
         x + (this.pinnedUv.u / 256) * dw,
         y + (this.pinnedUv.v / 256) * dh,
@@ -484,6 +567,75 @@ export class TexturePanel {
         false
       )
     }
+  }
+
+  private drawPaintCursor(
+    x: number,
+    y: number,
+    dw: number,
+    dh: number,
+    u: number,
+    v: number
+  ): void {
+    const layerSize = this.getPaintLayerSize?.(this.selectedSlot) ?? { w: 256, h: 256 }
+    const size = Math.max(1, Math.round(this.paintSize))
+    const ix = Math.floor((u / 256) * layerSize.w)
+    const iy = Math.floor((v / 256) * layerSize.h)
+    const cxTex = size % 2 ? ix + 0.5 : ix
+    const cyTex = size % 2 ? iy + 0.5 : iy
+    const sx = dw / layerSize.w
+    const sy = dh / layerSize.h
+    const cx = x + (cxTex / layerSize.w) * dw
+    const cy = y + (cyTex / layerSize.h) * dh
+    const diam = size * sx
+    const stroke = contrastStroke(this.paintColor)
+    if (diam < 4) {
+      this.drawCross(cx, cy, 5, stroke)
+      return
+    }
+    this.ctx.save()
+    if (this.paintTool === 'eraser') {
+      this.ctx.setLineDash([4, 3])
+      this.ctx.strokeStyle = stroke
+      this.ctx.lineWidth = 1
+      this.ctx.fillStyle = 'transparent'
+      this.strokePaintShape(cx, cy, diam)
+      this.ctx.stroke()
+      this.ctx.setLineDash([])
+      this.drawCross(cx, cy, 4, stroke)
+    } else {
+      this.ctx.globalAlpha = 0.3
+      this.ctx.fillStyle = this.paintColor
+      this.strokePaintShape(cx, cy, diam)
+      this.ctx.fill()
+      this.ctx.globalAlpha = 1
+      this.ctx.strokeStyle = stroke
+      this.ctx.lineWidth = 1
+      this.strokePaintShape(cx, cy, diam)
+      this.ctx.stroke()
+    }
+    this.ctx.restore()
+  }
+
+  private strokePaintShape(cx: number, cy: number, diam: number): void {
+    const r = diam / 2
+    this.ctx.beginPath()
+    if (this.paintShape === 'square') {
+      this.ctx.rect(cx - r, cy - r, diam, diam)
+    } else {
+      this.ctx.arc(cx, cy, r, 0, Math.PI * 2)
+    }
+  }
+
+  private drawCross(cx: number, cy: number, arm: number, color: string): void {
+    this.ctx.strokeStyle = color
+    this.ctx.lineWidth = 1
+    this.ctx.beginPath()
+    this.ctx.moveTo(cx - arm, cy)
+    this.ctx.lineTo(cx + arm, cy)
+    this.ctx.moveTo(cx, cy - arm)
+    this.ctx.lineTo(cx, cy + arm)
+    this.ctx.stroke()
   }
 
   private drawMarkerDot(cx: number, cy: number, r: number, soft: boolean): void {
@@ -525,16 +677,19 @@ export class TexturePanel {
       }
       if (this.paintTool !== 'none' && e.button === 0) {
         const uv = this.clientToUv(e.clientX, e.clientY)
+        this.painting = true
+        this.paintWasOutside = !uv
+        this.onPaintGestureBegin?.()
         if (uv) {
-          this.painting = true
-          this.onPaintStrokeBegin?.(this.selectedSlot, uv.u / 256, uv.v / 256)
-          this.canvas.setPointerCapture(e.pointerId)
+          this.onPaintPoint?.(this.selectedSlot, uv.u / 256, uv.v / 256, false)
         }
+        this.canvas.setPointerCapture(e.pointerId)
         return
       }
       const allowPan =
         this.paintTool === 'none' || e.button === 1 || e.button === 2
       if (allowPan) {
+        this.cancelFollowAnim()
         this.dragging = true
         this.panning = true
         this.canvas.setPointerCapture(e.pointerId)
@@ -558,7 +713,17 @@ export class TexturePanel {
       }
 
       if (this.painting) {
-        if (uv) this.onPaintStrokeMove?.(this.selectedSlot, uv.u / 256, uv.v / 256)
+        if (!uv) {
+          if (!this.paintWasOutside) {
+            this.onPaintBreak?.()
+            this.paintWasOutside = true
+          }
+        } else if (this.paintWasOutside) {
+          this.paintWasOutside = false
+          this.onPaintPoint?.(this.selectedSlot, uv.u / 256, uv.v / 256, false)
+        } else {
+          this.onPaintPoint?.(this.selectedSlot, uv.u / 256, uv.v / 256, true)
+        }
         this.requestDraw()
         return
       }
@@ -578,7 +743,8 @@ export class TexturePanel {
       }
       if (this.painting) {
         this.painting = false
-        this.onPaintStrokeEnd?.(this.selectedSlot)
+        this.paintWasOutside = false
+        this.onPaintGestureEnd?.()
         this.requestDraw()
         return
       }

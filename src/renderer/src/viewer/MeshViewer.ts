@@ -78,27 +78,50 @@ uniform float uSlotId;
 uniform vec2 uTexSize;
 uniform sampler2D uPaintTex;
 uniform float uPaintOn;
+uniform float uMarkTexels;
+uniform float uMarkStyle;
 float markDisc(vec4 m, float rpx) {
   if (m.z < 0.5) return 0.0;
   float d = length((vMapUv - m.xy) * uTexSize);
   float soft = max(rpx * 0.35, 1.0);
   return 1.0 - smoothstep(rpx - soft, rpx, d);
 }
+float markHard(vec4 m, float rpx) {
+  if (m.z < 0.5) return 0.0;
+  float d = length((vMapUv - m.xy) * uTexSize);
+  return d <= rpx ? 1.0 : 0.0;
+}
 `
 const UV_PAINT_BODY = `
 vec4 pc = texture2D(uPaintTex, vMapUv);
 diffuseColor.rgb = mix(diffuseColor.rgb, pc.rgb, pc.a * uPaintOn);
+diffuseColor.a = max(diffuseColor.a, pc.a * uPaintOn);
 `
 const UV_MARK_BODY = `
 if (uMarkOn > 0.5 && abs(uMarkSlot - uSlotId) < 0.5) {
-  float rpx = uMarkRadius * max(uTexSize.x, uTexSize.y);
-  float h = markDisc(uMarkHover, rpx) * 0.65;
-  float p = markDisc(uMarkPin, rpx);
-  float ring = p > 0.0
-    ? smoothstep(rpx * 0.78, rpx * 0.9, length((vMapUv - uMarkPin.xy) * uTexSize)) * p
-    : 0.0;
-  outgoingLight = mix(outgoingLight, uMarkColor, max(h, p * 0.92));
-  outgoingLight = mix(outgoingLight, uMarkRing, ring * 0.9);
+  float rpx = uMarkTexels > 0.0 ? uMarkTexels : uMarkRadius * max(uTexSize.x, uTexSize.y);
+  if (uMarkStyle < 0.5) {
+    float h = markDisc(uMarkHover, rpx) * 0.65;
+    float p = markDisc(uMarkPin, rpx);
+    float ring = p > 0.0
+      ? smoothstep(rpx * 0.78, rpx * 0.9, length((vMapUv - uMarkPin.xy) * uTexSize)) * p
+      : 0.0;
+    outgoingLight = mix(outgoingLight, uMarkColor, max(h, p * 0.92));
+    outgoingLight = mix(outgoingLight, uMarkRing, ring * 0.9);
+  } else {
+    float hard = markHard(uMarkHover, rpx);
+    float d = length((vMapUv - uMarkHover.xy) * uTexSize);
+    float fw = max(fwidth(d), 1.0);
+    float ring = uMarkHover.z > 0.5
+      ? (1.0 - smoothstep(rpx, rpx + fw * 1.5, d)) * step(rpx - fw * 1.5, d)
+      : 0.0;
+    if (uMarkStyle < 1.5) {
+      outgoingLight = mix(outgoingLight, uMarkColor, hard * 0.35);
+      outgoingLight = mix(outgoingLight, uMarkRing, ring);
+    } else {
+      outgoingLight = mix(outgoingLight, uMarkRing, max(ring, hard * 0.15));
+    }
+  }
 }
 `
 
@@ -161,6 +184,11 @@ export class MeshViewer {
   private paintLastUv: { slot: number; u: number; v: number } | null = null
   private paintControlsWasEnabled = true
   private emptyPaintTex: THREE.Texture | null = null
+  private paintCursorSize = 0
+  private savedMarkerMode: MarkerMode | null = null
+  private hoverRayQueued = false
+  private pendingHoverClient: { x: number; y: number } | null = null
+  private getPaintJumpInfo?: (slot: number) => { maxJump: number; w: number; h: number }
 
   private rollKeys = new Set<'KeyQ' | 'KeyE'>()
   private pointerInside = false
@@ -171,10 +199,17 @@ export class MeshViewer {
   private onPaintPointerDown = (e: PointerEvent): void => this.handlePaintPointerDown(e)
   private onPaintPointerMove = (e: PointerEvent): void => this.handlePaintPointerMove(e)
   private onPaintPointerUp = (e: PointerEvent): void => this.handlePaintPointerUp(e)
+  private onHoverPointerMove = (e: PointerEvent): void => this.handleHoverPointerMove(e)
+  private onHoverPointerLeave = (): void => {
+    this.pendingHoverClient = null
+    this.onMeshHover?.(null)
+  }
 
-  onPaintStrokeBegin?: (slot: number, u: number, v: number) => void
-  onPaintStrokeMove?: (slot: number, u: number, v: number) => void
-  onPaintStrokeEnd?: (slot: number) => void
+  onPaintGestureBegin?: () => void
+  onPaintPoint?: (slot: number, u01: number, v01: number, connect: boolean) => void
+  onPaintBreak?: () => void
+  onPaintGestureEnd?: () => void
+  onMeshHover?: (hit: { slot: number; u: number; v: number } | null) => void
 
   private uvIndexCache = new Map<number, UvIndex>()
   private markersVisible = true
@@ -204,6 +239,8 @@ export class MeshViewer {
   private markRadius = { value: 0.03 }
   private markSlot = { value: -1 }
   private markOn = { value: 1 }
+  private markTexels = { value: 0 }
+  private markStyle = { value: 0 }
   private slotUniformCache = new Map<
     number,
     {
@@ -432,8 +469,13 @@ export class MeshViewer {
   }
 
   private syncMarkOn(): void {
+    const forcePaint2d = this.paintTool !== 'none'
     this.markOn.value =
-      this.markersVisible && this.markerMode !== '3d' && !this.uvMarkShaderDisabled ? 1 : 0
+      this.markersVisible &&
+      (forcePaint2d || this.markerMode !== '3d') &&
+      !this.uvMarkShaderDisabled
+        ? 1
+        : 0
   }
 
   private slotUniforms(slot: number): {
@@ -487,6 +529,8 @@ export class MeshViewer {
       uMarkRadius: this.markRadius,
       uMarkSlot: this.markSlot,
       uMarkOn: this.markOn,
+      uMarkTexels: this.markTexels,
+      uMarkStyle: this.markStyle,
       uSlotId: slotU.uSlotId,
       uTexSize: slotU.uTexSize,
       uPaintTex: slotU.uPaintTex,
@@ -502,7 +546,7 @@ export class MeshViewer {
         )
         .replace('#include <opaque_fragment>', `${UV_MARK_BODY}\n#include <opaque_fragment>`)
     }
-    material.customProgramCacheKey = () => 'uvmark3'
+    material.customProgramCacheKey = () => 'uvmark4'
   }
 
   private mapForSlot(textureIndex: number): THREE.Texture {
@@ -874,16 +918,48 @@ export class MeshViewer {
 
   setPaintTool(tool: 'none' | 'brush' | 'eraser'): void {
     if (this.paintStrokeActive) this.endPaintStroke()
+    const prev = this.paintTool
     this.paintTool = tool
-    if (tool !== 'none' && this.viewMode === 'single') {
-      // Trackball se deshabilita solo durante el trazo
-    } else if (this.viewMode === 'single' && !this.paintStrokeActive) {
+    if (tool !== 'none' && prev === 'none') {
+      this.savedMarkerMode = this.markerMode
+      if (this.markerMode === '3d') this.setUvMarkerMode('2d')
+      else this.syncMarkOn()
+    } else if (tool === 'none' && this.savedMarkerMode != null) {
+      this.setUvMarkerMode(this.savedMarkerMode)
+      this.savedMarkerMode = null
+      this.setPaintCursor(null)
+    } else {
+      this.syncMarkOn()
+    }
+    this.updateMarkerVisibility()
+    if (this.viewMode === 'single' && !this.paintStrokeActive) {
       this.controls.enabled = true
     }
   }
 
   getPaintTool(): 'none' | 'brush' | 'eraser' {
     return this.paintTool
+  }
+
+  setPaintCursor(
+    opts: { sizeTexels: number; style: 'brush' | 'eraser'; color: string } | null
+  ): void {
+    if (!opts) {
+      this.markTexels.value = 0
+      this.markStyle.value = 0
+      this.paintCursorSize = 0
+      return
+    }
+    this.paintCursorSize = opts.sizeTexels
+    this.markTexels.value = Math.max(0.5, opts.sizeTexels / 2)
+    this.markStyle.value = opts.style === 'eraser' ? 2 : 1
+    this.markColor.value.set(opts.color)
+  }
+
+  setPaintJumpInfo(
+    fn: (slot: number) => { maxJump: number; w: number; h: number }
+  ): void {
+    this.getPaintJumpInfo = fn
   }
 
   pickView(
@@ -1084,7 +1160,9 @@ export class MeshViewer {
 
   private updateMarkerVisibility(): void {
     const show3d =
-      this.markersVisible && (this.markerMode !== '2d' || this.uvMarkShaderDisabled)
+      this.markersVisible &&
+      this.paintTool === 'none' &&
+      (this.markerMode !== '2d' || this.uvMarkShaderDisabled)
     this.hoverGroup.visible = show3d && this.hoverHits.length > 0
     this.pinGroup.visible = show3d && this.pinHits.length > 0
   }
@@ -1209,6 +1287,8 @@ export class MeshViewer {
     this.canvas.addEventListener('pointermove', this.onPaintPointerMove)
     this.canvas.addEventListener('pointerup', this.onPaintPointerUp)
     this.canvas.addEventListener('pointercancel', this.onPaintPointerUp)
+    this.canvas.addEventListener('pointermove', this.onHoverPointerMove)
+    this.canvas.addEventListener('pointerleave', this.onHoverPointerLeave)
     this.canvas.addEventListener('pointerdown', this.onCtrlPointerDown, { capture: true })
     this.canvas.addEventListener('pointermove', this.onCtrlPointerMove)
     this.canvas.addEventListener('pointerup', this.onCtrlPointerUp)
@@ -1228,6 +1308,8 @@ export class MeshViewer {
     this.canvas.removeEventListener('pointermove', this.onPaintPointerMove)
     this.canvas.removeEventListener('pointerup', this.onPaintPointerUp)
     this.canvas.removeEventListener('pointercancel', this.onPaintPointerUp)
+    this.canvas.removeEventListener('pointermove', this.onHoverPointerMove)
+    this.canvas.removeEventListener('pointerleave', this.onHoverPointerLeave)
     this.canvas.removeEventListener('pointerdown', this.onCtrlPointerDown, {
       capture: true
     } as EventListenerOptions)
@@ -1242,7 +1324,6 @@ export class MeshViewer {
   private handlePaintPointerDown(e: PointerEvent): void {
     if (this.paintTool === 'none') return
     if (e.button !== 0 || e.ctrlKey) return
-    if (this.viewMode === 'triple') return
     e.preventDefault()
     e.stopImmediatePropagation()
     this.paintControlsWasEnabled = this.controls.enabled
@@ -1250,36 +1331,50 @@ export class MeshViewer {
     this.paintStrokeActive = true
     this.paintLastUv = null
     this.canvas.setPointerCapture(e.pointerId)
+    this.onPaintGestureBegin?.()
     const hit = this.raycastPaint(e.clientX, e.clientY)
     if (hit) {
       this.paintLastUv = hit
-      this.onPaintStrokeBegin?.(hit.slot, hit.u, hit.v)
+      this.onPaintPoint?.(hit.slot, hit.u, hit.v, false)
     }
   }
 
   private handlePaintPointerMove(e: PointerEvent): void {
     if (!this.paintStrokeActive) return
     const hit = this.raycastPaint(e.clientX, e.clientY)
-    if (!hit) return
+    if (!hit) {
+      if (this.paintLastUv) {
+        this.onPaintBreak?.()
+        this.paintLastUv = null
+      }
+      return
+    }
     if (!this.paintLastUv) {
       this.paintLastUv = hit
-      this.onPaintStrokeBegin?.(hit.slot, hit.u, hit.v)
+      this.onPaintPoint?.(hit.slot, hit.u, hit.v, false)
       return
     }
     if (this.paintLastUv.slot !== hit.slot) {
-      this.onPaintStrokeEnd?.(this.paintLastUv.slot)
+      this.onPaintBreak?.()
       this.paintLastUv = hit
-      this.onPaintStrokeBegin?.(hit.slot, hit.u, hit.v)
+      this.onPaintPoint?.(hit.slot, hit.u, hit.v, false)
       return
     }
-    const dist = Math.hypot(hit.u - this.paintLastUv.u, hit.v - this.paintLastUv.v)
-    if (dist >= 0.08) {
-      this.onPaintStrokeEnd?.(this.paintLastUv.slot)
+    const info = this.getPaintJumpInfo?.(hit.slot)
+    const w = info?.w ?? 256
+    const h = info?.h ?? 256
+    const maxJump = info?.maxJump ?? Math.max(16, 0.08 * Math.max(w, h))
+    const dist = Math.hypot(
+      (hit.u - this.paintLastUv.u) * w,
+      (hit.v - this.paintLastUv.v) * h
+    )
+    if (dist >= maxJump) {
+      this.onPaintBreak?.()
       this.paintLastUv = hit
-      this.onPaintStrokeBegin?.(hit.slot, hit.u, hit.v)
+      this.onPaintPoint?.(hit.slot, hit.u, hit.v, false)
       return
     }
-    this.onPaintStrokeMove?.(hit.slot, hit.u, hit.v)
+    this.onPaintPoint?.(hit.slot, hit.u, hit.v, true)
     this.paintLastUv = hit
   }
 
@@ -1295,10 +1390,23 @@ export class MeshViewer {
 
   private endPaintStroke(): void {
     if (!this.paintStrokeActive) return
-    if (this.paintLastUv) this.onPaintStrokeEnd?.(this.paintLastUv.slot)
+    this.onPaintGestureEnd?.()
     this.paintStrokeActive = false
     this.paintLastUv = null
     if (this.viewMode === 'single') this.controls.enabled = this.paintControlsWasEnabled
+  }
+
+  private handleHoverPointerMove(e: PointerEvent): void {
+    if (this.paintStrokeActive) return
+    this.pendingHoverClient = { x: e.clientX, y: e.clientY }
+    if (this.hoverRayQueued) return
+    this.hoverRayQueued = true
+    requestAnimationFrame(() => {
+      this.hoverRayQueued = false
+      const p = this.pendingHoverClient
+      if (!p) return
+      this.onMeshHover?.(this.raycastPaint(p.x, p.y))
+    })
   }
 
   private raycastPaint(
@@ -1586,22 +1694,29 @@ export class MeshViewer {
     const h = this.canvasCssH
     const split = Math.round(Math.min(1, Math.max(0, this.compareSplit)) * w)
     const saved = this.snapshotGroupMaps()
+    const paintOn = [...this.slotUniformCache.values()].map((u) => u.uPaintOn.value)
     this.renderer.setScissorTest(true)
+    try {
+      for (const u of this.slotUniformCache.values()) u.uPaintOn.value = 0
+      this.applyCompareMaps('original')
+      this.renderer.setViewport(0, 0, w, h)
+      this.renderer.setScissor(0, 0, Math.max(1, split), h)
+      this.updateMarkerScales(this.camera)
+      this.renderer.render(this.scene, this.camera)
 
-    this.applyCompareMaps('original')
-    this.renderer.setViewport(0, 0, w, h)
-    this.renderer.setScissor(0, 0, Math.max(1, split), h)
-    this.updateMarkerScales(this.camera)
-    this.renderer.render(this.scene, this.camera)
-
-    this.applyCompareMaps('user')
-    this.renderer.setViewport(0, 0, w, h)
-    this.renderer.setScissor(split, 0, Math.max(1, w - split), h)
-    this.updateMarkerScales(this.camera)
-    this.renderer.render(this.scene, this.camera)
-
-    this.restoreGroupMaps(saved)
-    this.renderer.setScissorTest(false)
+      let i = 0
+      for (const u of this.slotUniformCache.values()) u.uPaintOn.value = paintOn[i++]
+      this.applyCompareMaps('user')
+      this.renderer.setViewport(0, 0, w, h)
+      this.renderer.setScissor(split, 0, Math.max(1, w - split), h)
+      this.updateMarkerScales(this.camera)
+      this.renderer.render(this.scene, this.camera)
+    } finally {
+      let i = 0
+      for (const u of this.slotUniformCache.values()) u.uPaintOn.value = paintOn[i++]
+      this.restoreGroupMaps(saved)
+      this.renderer.setScissorTest(false)
+    }
   }
 
   private snapshotGroupMaps(): Array<THREE.Texture | null> {
