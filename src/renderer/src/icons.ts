@@ -1,0 +1,24 @@
+export const ICON_SPRITE = `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></symbol>
+<symbol id="i-chevr" viewBox="0 0 16 16"><path d="M6 4l4 4-4 4"/></symbol>
+<symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></symbol>
+<symbol id="i-folder" viewBox="0 0 16 16"><path d="M1.5 3.5h4.5l1.5 1.5h7v7.5h-13z"/></symbol>
+<symbol id="i-scan" viewBox="0 0 16 16"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.5 2v3h-3"/></symbol>
+<symbol id="i-reset" viewBox="0 0 16 16"><path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9"/><path d="M2.5 2v3h3"/></symbol>
+<symbol id="i-rot" viewBox="0 0 16 16"><ellipse cx="8" cy="8" rx="6" ry="2.5"/><path d="M8 2v12"/></symbol>
+<symbol id="i-wire" viewBox="0 0 16 16"><path d="M8 1.5l6 3.5v6l-6 3.5-6-3.5v-6zM2 5l6 3.5L14 5M8 8.5v6"/></symbol>
+<symbol id="i-grid" viewBox="0 0 16 16"><path d="M2 2h12v12H2zM2 6h12M2 10h12M6 2v12M10 2v12"/></symbol>
+<symbol id="i-bg" viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12"/><path d="M2 2l12 12"/></symbol>
+<symbol id="i-pin" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3.5"/><path d="M8 1v3M8 12v3M1 8h3M12 8h3"/></symbol>
+<symbol id="i-play" viewBox="0 0 16 16"><path d="M4 2.5l9 5.5-9 5.5z"/></symbol>
+<symbol id="i-pause" viewBox="0 0 16 16"><path d="M4.5 3v10M11.5 3v10"/></symbol>
+<symbol id="i-loop" viewBox="0 0 16 16"><path d="M3 7V6h9.5M10.5 3.5L13 6l-2.5 2.5M13 9v1H3.5M5.5 12.5L3 10l2.5-2.5"/></symbol>
+<symbol id="i-export" viewBox="0 0 16 16"><path d="M8 2v8M4.5 6.5L8 10l3.5-3.5M2.5 13.5h11"/></symbol>
+<symbol id="i-img" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10"/><path d="M2 11l4-4 3 3 2-2 3 3"/></symbol>
+<symbol id="i-eye" viewBox="0 0 16 16"><path d="M1 8s2.5-4.5 7-4.5S15 8 15 8s-2.5 4.5-7 4.5S1 8 1 8z"/><circle cx="8" cy="8" r="2"/></symbol>
+<symbol id="i-box" viewBox="0 0 16 16"><path d="M8 1.5l6 3.5v6l-6 3.5-6-3.5v-6zM2 5l6 3.5L14 5"/></symbol>
+</defs></svg>`
+
+export function icon(name: string): string {
+  return `<svg class="i" aria-hidden="true"><use href="#i-${name}"/></svg>`
+}

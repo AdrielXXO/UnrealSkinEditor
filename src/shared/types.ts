@@ -29,6 +29,14 @@ export type UiTheme = 'unreal' | 'classic'
 
 export type MarkerMode = '2d' | '3d' | 'both'
 
+export interface LayoutConfig {
+  leftWidth: number
+  rightWidth: number
+  logHeight: number
+  logOpen: boolean
+  sections: Record<string, boolean>
+}
+
 export interface AppConfig {
   gameDir: string
   lastExportDir: string | null
@@ -38,6 +46,21 @@ export interface AppConfig {
   meshDefaultColor: string
   markerMode: MarkerMode
   markerRadius: number
+  layout: LayoutConfig
+}
+
+export const DEFAULT_LAYOUT: LayoutConfig = {
+  leftWidth: 280,
+  rightWidth: 340,
+  logHeight: 120,
+  logOpen: false,
+  sections: {
+    mesh: true,
+    tex: true,
+    uv: true,
+    marker: true,
+    export: false
+  }
 }
 
 export const LIGHTING_MODES: LightingMode[] = ['matte', 'shiny', 'unlit']

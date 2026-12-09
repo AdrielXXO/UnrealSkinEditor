@@ -4,16 +4,19 @@ import { app } from 'electron'
 import { assertOutsideGameDir } from './assertOutsideGameDir'
 import {
   DEFAULT_GAME_DIR,
+  DEFAULT_LAYOUT,
   LIGHTING_MODES,
   MARKER_MODES,
   UI_THEMES,
   type AppConfig,
+  type LayoutConfig,
   type LightingMode,
   type MarkerMode,
   type UiTheme
 } from '@shared/types'
 
 const CONFIG_FILE = 'config.json'
+const SECTION_KEYS = ['mesh', 'tex', 'uv', 'marker', 'export'] as const
 
 function configPath(): string {
   return path.join(app.getPath('userData'), CONFIG_FILE)
@@ -47,6 +50,29 @@ function parseMarkerRadius(v: unknown): number {
   return Math.min(12, Math.max(0.5, n))
 }
 
+function clampNum(v: unknown, min: number, max: number, fallback: number): number {
+  const n = typeof v === 'number' ? v : Number(v)
+  if (!Number.isFinite(n)) return fallback
+  return Math.min(max, Math.max(min, n))
+}
+
+function parseLayout(v: unknown): LayoutConfig {
+  const src = v && typeof v === 'object' ? (v as Partial<LayoutConfig>) : {}
+  const sections: Record<string, boolean> = { ...DEFAULT_LAYOUT.sections }
+  if (src.sections && typeof src.sections === 'object') {
+    for (const key of SECTION_KEYS) {
+      if (typeof src.sections[key] === 'boolean') sections[key] = src.sections[key]
+    }
+  }
+  return {
+    leftWidth: clampNum(src.leftWidth, 200, 480, DEFAULT_LAYOUT.leftWidth),
+    rightWidth: clampNum(src.rightWidth, 280, 640, DEFAULT_LAYOUT.rightWidth),
+    logHeight: clampNum(src.logHeight, 80, 400, DEFAULT_LAYOUT.logHeight),
+    logOpen: typeof src.logOpen === 'boolean' ? src.logOpen : DEFAULT_LAYOUT.logOpen,
+    sections
+  }
+}
+
 export function loadConfig(): AppConfig {
   const defaults: AppConfig = {
     gameDir: DEFAULT_GAME_DIR,
@@ -56,7 +82,8 @@ export function loadConfig(): AppConfig {
     markerColor: '#ff2a2a',
     meshDefaultColor: '#a0a0a0',
     markerMode: '2d',
-    markerRadius: 3
+    markerRadius: 3,
+    layout: { ...DEFAULT_LAYOUT, sections: { ...DEFAULT_LAYOUT.sections } }
   }
   try {
     const raw = fs.readFileSync(configPath(), 'utf8')
@@ -72,7 +99,8 @@ export function loadConfig(): AppConfig {
       markerColor: parseHexColor(parsed.markerColor, defaults.markerColor),
       meshDefaultColor: parseHexColor(parsed.meshDefaultColor, defaults.meshDefaultColor),
       markerMode: parseMarkerMode(parsed.markerMode),
-      markerRadius: parseMarkerRadius(parsed.markerRadius)
+      markerRadius: parseMarkerRadius(parsed.markerRadius),
+      layout: parseLayout(parsed.layout)
     }
   } catch {
     return defaults

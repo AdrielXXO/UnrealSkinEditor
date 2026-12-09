@@ -7,96 +7,223 @@ import { packageStartsWithMesh, prettyDesc, resolvePlayerMeshInfo, sanitizeSkinN
 import { loadMeshFromPackageBuffer, summarizePackageMeshes } from './reader/convertMesh'
 import { MeshViewer } from './viewer/MeshViewer'
 import { TexturePanel, isPowerOfTwo } from './texture-panel/TexturePanel'
+import { ICON_SPRITE, icon } from './icons'
+import { applyLayout, initLayout } from './layout'
 
 const api = window.skinEditor
 const app = document.getElementById('app')!
 
-app.innerHTML = `
+app.innerHTML =
+  ICON_SPRITE +
+  `
 <div class="layout">
-  <header class="topbar">
-    <h1>UnrealSkinEditor</h1>
+  <header class="menubar">
+    <div class="brand"><span class="brand-mark"></span>UnrealSkinEditor</div>
+    <div class="menu">
+      <button type="button" class="menu-btn" aria-haspopup="true">Archivo</button>
+      <div class="menu-panel" role="menu">
+        <button type="button" class="menu-item" role="menuitem" data-proxy="btnGameDir">Carpeta del juego…</button>
+        <button type="button" class="menu-item" role="menuitem" data-proxy="btnScan">Escanear System</button>
+        <button type="button" class="menu-item" role="menuitem" data-proxy="btnExport">Exportar skin…</button>
+      </div>
+    </div>
+    <div class="menu">
+      <button type="button" class="menu-btn" aria-haspopup="true">Ver</button>
+      <div class="menu-panel" role="menu">
+        <button type="button" class="menu-item" role="menuitem" data-action="toggle-log">Mostrar registro</button>
+        <button type="button" class="menu-item" role="menuitem" data-action="reset-layout">Restablecer layout</button>
+      </div>
+    </div>
+    <div class="menu">
+      <button type="button" class="menu-btn" aria-haspopup="true">Herramientas</button>
+      <div class="menu-panel" role="menu">
+        <button type="button" class="menu-item" role="menuitem" id="btnSpike">Spike Fase 0</button>
+      </div>
+    </div>
     <span class="path" id="gamePath"></span>
-    <button id="btnGameDir" type="button">Carpeta del juego…</button>
-    <button id="btnScan" type="button" class="primary">Escanear System</button>
-    <button id="btnSpike" type="button">Spike Fase 0</button>
-    <button id="btnExport" type="button" class="primary" disabled>Exportar skin…</button>
-    <label>Tema
-      <select id="themeSelect">
-        <option value="unreal">Unreal</option>
-        <option value="classic">Clásico</option>
-      </select>
-    </label>
   </header>
-  <aside class="sidebar">
-    <div class="section-title">Paquetes y meshes</div>
-    <div class="progress" id="scanProgress"></div>
-    <div class="mesh-search">
-      <input id="meshSearch" type="search" placeholder="Buscar mesh…" autocomplete="off" spellcheck="false" />
-      <button id="meshSearchClear" type="button" title="Limpiar">×</button>
-      <span id="meshSearchCount"></span>
+
+  <div class="toolbar">
+    <button id="btnGameDir" type="button" title="Carpeta del juego…">${icon('folder')}</button>
+    <button id="btnScan" type="button" class="primary" title="Escanear System">${icon('scan')} Escanear</button>
+    <span class="sep"></span>
+    <div class="crumb" id="crumb">—</div>
+    <div class="toolbar-right">
+      <label>Tema
+        <select id="themeSelect">
+          <option value="unreal">Unreal</option>
+          <option value="classic">Clásico</option>
+        </select>
+      </label>
+      <button id="btnExport" type="button" class="primary" disabled title="Exportar skin…">${icon('export')} Exportar</button>
     </div>
-    <div id="packageList"></div>
+  </div>
+
+  <aside class="left">
+    <div class="panel-head">Explorador <span class="count" id="browserCount"></span></div>
+    <div class="left-body">
+      <div class="progress" id="scanProgress"></div>
+      <div class="mesh-search">
+        <div class="search-wrap">${icon('search')}<input id="meshSearch" type="search" placeholder="Buscar mesh…" autocomplete="off" spellcheck="false" /></div>
+        <button id="meshSearchClear" type="button" class="ib" title="Limpiar">×</button>
+        <span id="meshSearchCount"></span>
+      </div>
+      <div id="packageList"></div>
+    </div>
   </aside>
+
+  <div class="splitter splitter-left" title="Arrastrar · doble click restablece"></div>
+
   <main class="center">
-    <div class="viewport-wrap"><canvas id="viewport"></canvas></div>
-    <div class="viewer-toolbar">
-      <button id="btnReset" type="button" title="Reset vista (R) · Inclinar: Q / E o Ctrl+arrastrar">Reset vista</button>
-      <button id="btnAutoRot" type="button">Auto-rotar</button>
-      <label><input id="chkWire" type="checkbox" /> Wireframe</label>
-      <label><input id="chkGrid" type="checkbox" checked /> Grilla</label>
-      <label>Fondo <input id="bgColor" type="color" value="#000000" /></label>
-      <label>Color mesh <input id="meshDefaultColor" type="color" value="#a0a0a0" /></label>
-      <label>Iluminación
-        <select id="lightMode">
-          <option value="matte">Sin brillo (mate)</option>
-          <option value="shiny">Con brillo</option>
-          <option value="unlit">Sin luz (textura pura)</option>
-        </select>
-      </label>
-      <label>Filtro
-        <select id="texFilter">
-          <option value="soft">Suave</option>
-          <option value="pixel">Pixelado</option>
-        </select>
-      </label>
-      <label>DrawScale <input id="drawScale" type="number" min="0.05" max="10" step="0.05" value="1" style="width:64px" /></label>
+    <div class="viewport-wrap">
+      <canvas id="viewport"></canvas>
+      <div class="vp-overlay left">
+        <button id="btnReset" type="button" class="ib lg" title="Reset vista (R)">${icon('reset')}</button>
+        <button id="btnAutoRot" type="button" class="ib lg" title="Auto-rotar">${icon('rot')}</button>
+        <span class="sep"></span>
+        <label class="tool-toggle ib" title="Wireframe"><input id="chkWire" type="checkbox" />${icon('wire')}</label>
+        <label class="tool-toggle ib" title="Grilla"><input id="chkGrid" type="checkbox" checked />${icon('grid')}</label>
+        <label class="tool-toggle ib" title="Fondo">${icon('bg')}<input id="bgColor" type="color" value="#000000" /></label>
+      </div>
+      <div class="vp-overlay right">
+        <label class="field">Iluminación
+          <select id="lightMode">
+            <option value="matte">Sin brillo (mate)</option>
+            <option value="shiny">Con brillo</option>
+            <option value="unlit">Sin luz (textura pura)</option>
+          </select>
+        </label>
+        <label class="field">Filtro
+          <select id="texFilter">
+            <option value="soft">Suave</option>
+            <option value="pixel">Pixelado</option>
+          </select>
+        </label>
+        <span class="sep"></span>
+        <label class="tool-toggle with-text" title="Marcador UV→3D"><input id="chkUvMarker" type="checkbox" checked />${icon('pin')} Marcador</label>
+      </div>
+      <div class="vp-hint"><kbd>Q</kbd> <kbd>E</kbd> inclinar · <kbd>Ctrl</kbd>+arrastrar inclinar · <kbd>R</kbd> reset</div>
+      <div id="vpInfo">—</div>
     </div>
-    <div class="anim-bar">
-      <select id="seqSelect"></select>
-      <button id="btnPlay" type="button">Pausa</button>
+    <div class="transport">
+      <button id="btnPlay" type="button" class="ib" title="Pausa" aria-label="Pausa">${icon('pause')}</button>
+      <input id="frameSlider" type="range" min="0" max="0" value="0" />
+      <span id="frameLabel">0 / 0</span>
+      <span class="sep"></span>
       <label>Vel.
         <input id="speed" type="range" min="0.1" max="3" step="0.1" value="1" />
         <span id="speedVal">1.0×</span>
       </label>
-      <label><input id="chkLoop" type="checkbox" checked /> Loop</label>
-      <input id="frameSlider" type="range" min="0" max="0" value="0" style="flex:1;min-width:120px" />
-      <span id="frameLabel">0 / 0</span>
+      <span class="sep"></span>
+      <label class="tool-toggle ib" title="Loop"><input id="chkLoop" type="checkbox" checked />${icon('loop')}</label>
     </div>
   </main>
+
+  <div class="splitter splitter-right" title="Arrastrar · doble click restablece"></div>
+
   <aside class="right">
-    <div class="tex-toolbar">
-      <button id="btnLoadTexture" type="button" class="primary">Cargar textura…</button>
-      <label><input id="chkUv" type="checkbox" checked /> UV</label>
-      <label><input id="chkUvOutline" type="checkbox" checked /> Borde</label>
-      <label><input id="chkUvMarker" type="checkbox" checked /> Marcador</label>
-      <label>Color marcador <input id="markerColor" type="color" value="#ff2a2a" /></label>
-      <label>Modo <select id="markerMode"><option value="2d">2D pintado</option><option value="3d">3D esfera</option><option value="both">Ambos</option></select></label>
-      <label>Radio <input id="markerRadius" type="range" min="0.5" max="12" step="0.5" value="3" /><span id="markerRadiusVal">3%</span></label>
-      <input id="uvColor" type="color" value="#00e5ff" />
-      <label>Opac. <input id="uvOpacity" type="range" min="0" max="1" step="0.05" value="0.85" /></label>
-      <select id="uvSize">
-        <option value="512">512</option>
-        <option value="1024" selected>1024</option>
-        <option value="2048">2048</option>
-      </select>
-      <button id="btnUvExport" type="button">Plantilla UV</button>
-    </div>
-    <div class="section-title">Slots</div>
-    <div id="slotList" class="slot-list"></div>
-    <div id="texWarn" class="warn"></div>
-    <div id="texCanvasWrap"><canvas id="texCanvas"></canvas></div>
+    <div class="panel-head">Inspector</div>
+
+    <section class="sec" data-sec="mesh">
+      <button type="button" class="sec-head" aria-expanded="true">${icon('chev')} Mesh y animación <span class="tag" id="tagMesh">—</span></button>
+      <div class="sec-body">
+        <div class="fr"><span>Secuencia</span><select id="seqSelect"></select></div>
+        <div class="fr">
+          <span>DrawScale</span>
+          <div class="fr-inline">
+            <input id="drawScale" type="number" min="0.05" max="10" step="0.05" value="1" style="width:64px" />
+            <span id="meshInfo"></span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec" data-sec="tex">
+      <button type="button" class="sec-head" aria-expanded="true">${icon('chev')} Texturas por slot <span class="tag" id="tagTex">0 slots</span></button>
+      <div class="sec-body">
+        <button id="btnLoadTexture" type="button" class="primary full">${icon('img')} Cargar textura…</button>
+        <div id="slotList" class="slot-list"></div>
+        <div class="fr">
+          <span>Color sin textura</span>
+          <div class="fr-inline">
+            <input id="meshDefaultColor" type="color" value="#a0a0a0" />
+            <span class="hex-val" id="meshDefaultColorHex">#a0a0a0</span>
+          </div>
+        </div>
+        <div id="texWarn" class="warn"></div>
+      </div>
+    </section>
+
+    <section class="sec" data-sec="uv">
+      <button type="button" class="sec-head" aria-expanded="true">${icon('chev')} UV <span class="tag" id="tagUv">0 tris</span></button>
+      <div class="sec-body">
+        <div class="uv-tools">
+          <label class="tool-toggle" title="Mostrar UV"><input id="chkUv" type="checkbox" checked /> UV</label>
+          <label class="tool-toggle" title="Borde UV"><input id="chkUvOutline" type="checkbox" checked /> Borde</label>
+          <input id="uvColor" type="color" value="#00e5ff" title="Color UV" />
+          <label class="fr-inline" title="Opacidad">Opac. <input id="uvOpacity" type="range" min="0" max="1" step="0.05" value="0.85" style="width:72px" /></label>
+          <select id="uvSize" title="Tamaño plantilla">
+            <option value="512">512</option>
+            <option value="1024" selected>1024</option>
+            <option value="2048">2048</option>
+          </select>
+          <button id="btnUvExport" type="button" title="Plantilla UV">Plantilla UV</button>
+        </div>
+        <div id="texCanvasWrap"><canvas id="texCanvas"></canvas></div>
+      </div>
+    </section>
+
+    <section class="sec" data-sec="marker">
+      <button type="button" class="sec-head" aria-expanded="true">${icon('chev')} Marcador <span class="tag" id="tagMarker">2D pintado · 3%</span></button>
+      <div class="sec-body">
+        <div class="fr"><span>Modo</span>
+          <select id="markerMode" title="Quitar marcador fijado (Esc)">
+            <option value="2d">2D pintado</option>
+            <option value="3d">3D esfera</option>
+            <option value="both">Ambos</option>
+          </select>
+        </div>
+        <div class="fr"><span>Color</span>
+          <div class="fr-inline">
+            <input id="markerColor" type="color" value="#ff2a2a" />
+            <span class="hex-val" id="markerColorHex">#ff2a2a</span>
+          </div>
+        </div>
+        <div class="fr"><span>Radio</span>
+          <div class="fr-inline">
+            <input id="markerRadius" type="range" min="0.5" max="12" step="0.5" value="3" />
+            <span id="markerRadiusVal">3%</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec" data-sec="export">
+      <button type="button" class="sec-head" aria-expanded="false">${icon('chev')} Exportar <span class="tag" id="tagExport">0 / 0 slots listos</span></button>
+      <div class="sec-body">
+        <div id="exportSummary">0 de 0 slots con textura</div>
+        <button id="btnExportPanel" type="button" class="primary full" disabled>${icon('export')} Exportar skin…</button>
+      </div>
+    </section>
   </aside>
-  <div class="log" id="log"></div>
+
+  <div class="splitter splitter-log" title="Arrastrar · doble click restablece"></div>
+
+  <div class="log-panel">
+    <div class="panel-head">Registro</div>
+    <div class="log" id="log"></div>
+  </div>
+
+  <footer class="status">
+    <span id="stMesh">${icon('box')} —</span>
+    <span id="stGeom">—</span>
+    <span id="stSlot">Slot —</span>
+    <span id="stFile">${icon('eye')} —</span>
+    <span id="stReload"><span class="status-dot" id="stReloadDot"></span><span id="stReloadText">Sin textura</span></span>
+    <span id="stMsg" class="grow">—</span>
+    <button type="button" data-log-toggle>Registro ▾</button>
+    <span class="status-right">Unreal Gold 227</span>
+  </footer>
 </div>
 <div id="exportModal" class="modal-back hidden">
   <div class="modal">
@@ -148,6 +275,87 @@ const texWarn = document.getElementById('texWarn')!
 const meshSearchInput = document.getElementById('meshSearch') as HTMLInputElement
 const meshSearchCount = document.getElementById('meshSearchCount')!
 const meshSearchClear = document.getElementById('meshSearchClear')!
+const btnExport = document.getElementById('btnExport') as HTMLButtonElement
+const btnExportPanel = document.getElementById('btnExportPanel') as HTMLButtonElement
+
+let lastLogMsg = ''
+let lastLogCls = ''
+
+function syncExportButtons(): void {
+  btnExportPanel.disabled = btnExport.disabled
+}
+
+function setPlayState(playing: boolean): void {
+  const btn = document.getElementById('btnPlay')!
+  btn.innerHTML = icon(playing ? 'pause' : 'play')
+  const label = playing ? 'Pausa' : 'Play'
+  btn.title = label
+  btn.setAttribute('aria-label', label)
+}
+
+function markerModeLabel(mode: string): string {
+  if (mode === '3d') return '3D esfera'
+  if (mode === 'both') return 'Ambos'
+  return '2D pintado'
+}
+
+function updateMarkerTag(): void {
+  const mode = (document.getElementById('markerMode') as HTMLSelectElement).value
+  const radius = (document.getElementById('markerRadius') as HTMLInputElement).value
+  document.getElementById('tagMarker')!.textContent = `${markerModeLabel(mode)} · ${radius}%`
+}
+
+function updateStatusBar(): void {
+  const stMesh = document.getElementById('stMesh')!
+  const stGeom = document.getElementById('stGeom')!
+  const stSlot = document.getElementById('stSlot')!
+  const stFile = document.getElementById('stFile')!
+  const stReloadDot = document.getElementById('stReloadDot')!
+  const stReloadText = document.getElementById('stReloadText')!
+  const stMsg = document.getElementById('stMsg')!
+
+  if (currentMesh) {
+    const pkg = currentPackagePath
+      ? currentPackagePath.replace(/^.*[/\\]/, '')
+      : ''
+    stMesh.innerHTML = `${icon('box')} <strong>${escapeHtml(currentMesh.objectName)}</strong>${
+      pkg ? ` · ${escapeHtml(pkg)}` : ''
+    }`
+    stGeom.textContent = `${currentMesh.frameVerts} verts · ${currentMesh.triangles.length} tris · ${currentMesh.animFrames} frames`
+  } else {
+    stMesh.innerHTML = `${icon('box')} —`
+    stGeom.textContent = '—'
+  }
+
+  const slot = texPanel.selectedSlot
+  stSlot.innerHTML = `Slot <strong>${slot}</strong>`
+  const slots = texPanel.getSlots()
+  const state = slots.find((s) => s.index === slot)
+  const watched = slotWatchPaths.get(slot) ?? state?.pngPath ?? null
+  stFile.innerHTML = watched
+    ? `${icon('eye')} ${escapeHtml(watched)}`
+    : `${icon('eye')} —`
+
+  stReloadDot.className = 'status-dot'
+  if (state?.error) {
+    stReloadDot.classList.add('err')
+    stReloadText.textContent = `Error: ${state.error}`
+    stReloadText.className = 'err'
+  } else if (state?.lastReload) {
+    stReloadDot.classList.add('ok')
+    stReloadText.textContent = `Recargado ${state.lastReload}`
+    stReloadText.className = 'ok'
+  } else if (state?.pngPath) {
+    stReloadText.textContent = 'Textura cargada'
+    stReloadText.className = ''
+  } else {
+    stReloadText.textContent = 'Sin textura'
+    stReloadText.className = ''
+  }
+
+  stMsg.textContent = lastLogMsg || '—'
+  stMsg.className = `grow${lastLogCls ? ` ${lastLogCls}` : ''}`
+}
 
 function log(msg: string, cls?: string): void {
   const line = document.createElement('div')
@@ -159,6 +367,9 @@ function log(msg: string, cls?: string): void {
   line.appendChild(document.createTextNode(msg))
   logEl.appendChild(line)
   logEl.scrollTop = logEl.scrollHeight
+  lastLogMsg = msg
+  lastLogCls = cls ?? ''
+  updateStatusBar()
   console.log(msg)
 }
 
@@ -179,6 +390,20 @@ const viewer = new MeshViewer(document.getElementById('viewport') as HTMLCanvasE
 const texPanel = new TexturePanel(document.getElementById('texCanvas') as HTMLCanvasElement)
 texPanel.setDropZone(document.getElementById('texCanvasWrap')!)
 texPanel.getPathForFile = (file) => api.getPathForFile(file)
+
+initLayout({
+  onPersist: (layout) => {
+    void api.setConfig({ layout })
+  },
+  onResize: () => {
+    viewer.resize()
+    texPanel.resize()
+  }
+})
+
+document.getElementById('btnExportPanel')!.addEventListener('click', () => {
+  document.getElementById('btnExport')!.click()
+})
 
 function applyTheme(theme: UiTheme, updateBg = true): void {
   document.documentElement.dataset.theme = theme
@@ -239,6 +464,7 @@ function highlightMatch(name: string, query: string): string {
 async function refreshConfig(): Promise<void> {
   const cfg = await api.getConfig()
   gamePathEl.textContent = cfg.gameDir
+  applyLayout(cfg.layout)
   const lightSel = document.getElementById('lightMode') as HTMLSelectElement
   lightSel.value = cfg.lightingMode
   viewer.setLightingMode(cfg.lightingMode)
@@ -247,10 +473,12 @@ async function refreshConfig(): Promise<void> {
   applyTheme(cfg.uiTheme)
   const markerInput = document.getElementById('markerColor') as HTMLInputElement
   markerInput.value = cfg.markerColor
+  document.getElementById('markerColorHex')!.textContent = cfg.markerColor
   texPanel.markerColor = cfg.markerColor
   viewer.setUvMarkerColor(cfg.markerColor)
   const meshColorInput = document.getElementById('meshDefaultColor') as HTMLInputElement
   meshColorInput.value = cfg.meshDefaultColor
+  document.getElementById('meshDefaultColorHex')!.textContent = cfg.meshDefaultColor
   viewer.setMeshDefaultColor(cfg.meshDefaultColor)
   const modeSel = document.getElementById('markerMode') as HTMLSelectElement
   modeSel.value = cfg.markerMode
@@ -260,6 +488,7 @@ async function refreshConfig(): Promise<void> {
   document.getElementById('markerRadiusVal')!.textContent = `${cfg.markerRadius}%`
   texPanel.markerRadius = cfg.markerRadius
   viewer.setUvMarkerRadius(cfg.markerRadius)
+  updateMarkerTag()
   texPanel.draw()
 }
 
@@ -274,6 +503,7 @@ function renderPackages(): void {
 
   let matchCount = 0
   const total = totalMeshCount()
+  let pkgShown = 0
 
   for (const pkg of packages) {
     if (!pkg.error && pkg.meshCount === 0) continue
@@ -294,6 +524,7 @@ function renderPackages(): void {
     if (q && pkg.error && !pkg.packageFile.toLowerCase().includes(q)) continue
 
     matchCount += meshes.length
+    pkgShown++
 
     const el = document.createElement('div')
     const forceOpen = q.length > 0
@@ -302,6 +533,7 @@ function renderPackages(): void {
 
     const head = document.createElement('div')
     head.className = 'pkg-head' + (pkg.error ? ' error' : '')
+    head.tabIndex = 0
     head.innerHTML = `<span>${escapeHtml(pkg.packageFile)}</span><span>${
       pkg.error ? 'error' : `${meshes.length}${q ? ` / ${pkg.meshCount}` : ''} mesh`
     }${pkg.skeletalSkipped ? ` · ${pkg.skeletalSkipped} skel omit.` : ''}</span>`
@@ -315,24 +547,44 @@ function renderPackages(): void {
         const item = document.createElement('div')
         const key = meshKey(pkg.packagePath, m.objectName)
         item.className = 'mesh-item' + (key === activeMeshKey ? ' active' : '')
-        item.innerHTML = `${highlightMatch(m.objectName, q)} <span class="mesh-class">(${escapeHtml(m.className)})</span>`
-        item.addEventListener('click', () => {
+        item.tabIndex = 0
+        item.innerHTML = `${icon('box')} ${highlightMatch(m.objectName, q)} <span class="mesh-class">(${escapeHtml(m.className)})</span>`
+        const activate = (): void => {
           void selectMesh(pkg.packagePath, m.objectName, m.className)
+        }
+        item.addEventListener('click', activate)
+        item.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            activate()
+          }
         })
         body.appendChild(item)
       }
     }
 
-    head.addEventListener('click', () => {
+    const togglePkg = (): void => {
       if (forceOpen) return
       if (openPackages.has(pkg.packagePath)) openPackages.delete(pkg.packagePath)
       else openPackages.add(pkg.packagePath)
       el.classList.toggle('open')
+    }
+    head.addEventListener('click', togglePkg)
+    head.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault()
+        togglePkg()
+      }
     })
     el.appendChild(head)
     el.appendChild(body)
     packageList.appendChild(el)
   }
+
+  document.getElementById('browserCount')!.textContent =
+    packages.length === 0
+      ? ''
+      : `${pkgShown} paquetes · ${q ? matchCount : total} meshes`
 
   if (q) {
     meshSearchCount.textContent =
@@ -377,7 +629,16 @@ async function selectMesh(
     texPanel.setMesh(mesh)
     refreshSlotsUi()
     fillSequences(mesh)
-    ;(document.getElementById('btnExport') as HTMLButtonElement).disabled = false
+    btnExport.disabled = false
+    syncExportButtons()
+    const pkgFile = packagePath.replace(/^.*[/\\]/, '')
+    document.getElementById('crumb')!.innerHTML =
+      `${escapeHtml(pkgFile)} › <strong>${escapeHtml(mesh.objectName)}</strong> ${escapeHtml(className)}`
+    document.getElementById('tagMesh')!.textContent = mesh.objectName
+    document.getElementById('meshInfo')!.textContent =
+      `${mesh.frameVerts} verts · ${mesh.triangles.length} tris`
+    document.getElementById('tagUv')!.textContent = `${mesh.triangles.length} tris`
+    updateStatusBar()
     log(
       `${mesh.objectName}: verts/frame=${mesh.frameVerts} frames=${mesh.animFrames} tris=${mesh.triangles.length} seqs=${mesh.sequences.length}`,
       'ok'
@@ -415,16 +676,26 @@ function updateFrameUi(): void {
   slider.max = String(Math.max(0, total - 1))
   slider.value = String(local)
   document.getElementById('frameLabel')!.textContent = `${local} / ${Math.max(0, total - 1)}`
+  const slot = texPanel.selectedSlot
+  document.getElementById('vpInfo')!.textContent =
+    currentMesh
+      ? `Slot ${slot} · frame ${local} / ${Math.max(0, total - 1)}`
+      : '—'
 }
 
 function refreshSlotsUi(): void {
   slotList.innerHTML = ''
   const warns: string[] = []
-  for (const slot of texPanel.getSlots()) {
+  const slots = texPanel.getSlots()
+  let ready = 0
+  for (const slot of slots) {
+    if (slot.pngPath && slot.image) ready++
     const el = document.createElement('div')
     el.className = 'slot-item' + (slot.index === texPanel.selectedSlot ? ' active' : '')
     const size = slot.width > 0 ? `${slot.width}×${slot.height}` : 'sin textura'
-    el.innerHTML = `<strong>Slot ${slot.index}</strong> · ${slot.defaultName ?? '(sin textura)'} · ${size}<br/><span class="slot-meta">${slot.pngPath ?? 'Arrastrá o cargá una textura'}${slot.lastReload ? ` · recargado ${slot.lastReload}` : ''}${slot.error ? ` · ${slot.error}` : ''}</span>`
+    const dotCls = slot.error ? 'err' : slot.pngPath ? 'ok' : ''
+    const path = slot.pngPath ?? 'Arrastrá o cargá una textura'
+    el.innerHTML = `<span class="slot-dot ${dotCls}"></span><div class="slot-main"><div class="slot-line1">Slot ${slot.index} · ${escapeHtml(slot.defaultName ?? '(sin textura)')} · ${size}</div><div class="slot-line2">${escapeHtml(path)}${slot.error ? ` · ${escapeHtml(slot.error)}` : ''}</div></div><span class="slot-time">${slot.lastReload ? escapeHtml(slot.lastReload) : ''}</span>`
     el.addEventListener('click', () => {
       texPanel.selectSlot(slot.index)
       refreshSlotsUi()
@@ -443,6 +714,12 @@ function refreshSlotsUi(): void {
   }
   checkMaskedAlpha(warns)
   texWarn.textContent = warns.join(' ')
+  document.getElementById('tagTex')!.textContent = `${slots.length} slots`
+  document.getElementById('tagExport')!.textContent = `${ready} / ${slots.length} slots listos`
+  document.getElementById('exportSummary')!.textContent =
+    `${ready} de ${slots.length} slots con textura`
+  updateFrameUi()
+  updateStatusBar()
 }
 
 function checkMaskedAlpha(warns: string[]): void {
@@ -538,6 +815,7 @@ document.getElementById('markerColor')!.addEventListener('input', (e) => {
   const hex = (e.target as HTMLInputElement).value
   texPanel.markerColor = hex
   viewer.setUvMarkerColor(hex)
+  document.getElementById('markerColorHex')!.textContent = hex
   texPanel.draw()
 })
 document.getElementById('markerColor')!.addEventListener('change', async (e) => {
@@ -546,6 +824,7 @@ document.getElementById('markerColor')!.addEventListener('change', async (e) => 
 document.getElementById('markerMode')!.addEventListener('change', async (e) => {
   const mode = (e.target as HTMLSelectElement).value as '2d' | '3d' | 'both'
   viewer.setUvMarkerMode(mode)
+  updateMarkerTag()
   await api.setConfig({ markerMode: mode })
 })
 document.getElementById('markerRadius')!.addEventListener('input', (e) => {
@@ -553,13 +832,16 @@ document.getElementById('markerRadius')!.addEventListener('input', (e) => {
   document.getElementById('markerRadiusVal')!.textContent = `${percent}%`
   texPanel.markerRadius = percent
   viewer.setUvMarkerRadius(percent)
+  updateMarkerTag()
   texPanel.draw()
 })
 document.getElementById('markerRadius')!.addEventListener('change', async (e) => {
   await api.setConfig({ markerRadius: Number((e.target as HTMLInputElement).value) })
 })
 document.getElementById('meshDefaultColor')!.addEventListener('input', (e) => {
-  viewer.setMeshDefaultColor((e.target as HTMLInputElement).value)
+  const hex = (e.target as HTMLInputElement).value
+  viewer.setMeshDefaultColor(hex)
+  document.getElementById('meshDefaultColorHex')!.textContent = hex
 })
 document.getElementById('meshDefaultColor')!.addEventListener('change', async (e) => {
   await api.setConfig({ meshDefaultColor: (e.target as HTMLInputElement).value })
@@ -659,6 +941,7 @@ document.getElementById('btnSpike')!.addEventListener('click', async () => {
 document.getElementById('btnReset')!.addEventListener('click', () => viewer.resetView())
 document.getElementById('btnAutoRot')!.addEventListener('click', () => {
   viewer.autoRotate = !viewer.autoRotate
+  document.getElementById('btnAutoRot')!.classList.toggle('on', viewer.autoRotate)
 })
 document.getElementById('chkWire')!.addEventListener('change', (e) => {
   viewer.setWireframe((e.target as HTMLInputElement).checked)
@@ -693,7 +976,7 @@ document.getElementById('seqSelect')!.addEventListener('change', (e) => {
 })
 document.getElementById('btnPlay')!.addEventListener('click', () => {
   viewer.playing = !viewer.playing
-  document.getElementById('btnPlay')!.textContent = viewer.playing ? 'Pausa' : 'Play'
+  setPlayState(viewer.playing)
 })
 document.getElementById('speed')!.addEventListener('input', (e) => {
   const v = Number((e.target as HTMLInputElement).value)
@@ -899,6 +1182,9 @@ void (async () => {
   await refreshConfig()
   viewer.resize()
   texPanel.resize()
+  setPlayState(viewer.playing)
+  syncExportButtons()
+  updateStatusBar()
   log('UnrealSkinEditor listo. Escaneá System o ejecutá Spike Fase 0.')
   document.getElementById('btnScan')!.dispatchEvent(new Event('click'))
 })()
