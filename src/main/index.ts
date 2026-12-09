@@ -46,6 +46,11 @@ function startRemote(): Promise<RemoteStatus> {
   return startRemoteServer({ getConfig: () => config, onStatusChange: onRemoteStatus })
 }
 
+function resolveAppIcon(): string {
+  if (app.isPackaged) return path.join(process.resourcesPath, 'icon.ico')
+  return path.join(__dirname, '../../build/icon.ico')
+}
+
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1400,
@@ -53,6 +58,7 @@ function createWindow(): void {
     minWidth: 1100,
     minHeight: 700,
     title: 'UnrealSkinEditor',
+    icon: resolveAppIcon(),
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.mjs'),
       contextIsolation: true,

@@ -8,6 +8,9 @@ files:
   - out/**/*
   - package.json
   - '!**/*.map'
+extraResources:
+  - from: build/icon.ico
+    to: icon.ico
 win:
   target:
     - target: portable
