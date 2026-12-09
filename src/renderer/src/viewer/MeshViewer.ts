@@ -119,6 +119,7 @@ export class MeshViewer {
   }> = []
   private textures = new Map<number, THREE.Texture>()
   private originals = new Map<number, THREE.Texture>()
+  private hiddenOriginals = new Set<number>()
   private placeholderTex: THREE.Texture
   private placeholderCanvas: HTMLCanvasElement
   private meshDefaultColor = '#a0a0a0'
@@ -430,12 +431,12 @@ export class MeshViewer {
   }
 
   private mapForSlot(textureIndex: number): THREE.Texture {
-    // usuario > original > placeholder (el parche del marcador necesita map: vMapUv solo existe con USE_MAP)
-    return (
-      this.textures.get(textureIndex) ??
-      this.originals.get(textureIndex) ??
-      this.placeholderTex
-    )
+    // usuario > original (si visible) > placeholder (el parche del marcador necesita map: vMapUv solo existe con USE_MAP)
+    if (this.textures.has(textureIndex)) return this.textures.get(textureIndex)!
+    if (!this.hiddenOriginals.has(textureIndex) && this.originals.has(textureIndex)) {
+      return this.originals.get(textureIndex)!
+    }
+    return this.placeholderTex
   }
 
   private materialColorForSlot(textureIndex: number): number {
@@ -535,6 +536,24 @@ export class MeshViewer {
     if (!this.textures.has(slot)) this.applySlotMap(slot)
   }
 
+  setSlotOriginalHidden(slot: number, hidden: boolean): void {
+    if (hidden) this.hiddenOriginals.add(slot)
+    else this.hiddenOriginals.delete(slot)
+    this.applySlotMap(slot)
+  }
+
+  setAllOriginalsHidden(hidden: boolean): void {
+    if (hidden) {
+      for (const slot of this.originals.keys()) this.hiddenOriginals.add(slot)
+    } else {
+      this.hiddenOriginals.clear()
+    }
+    for (const slot of this.originals.keys()) this.applySlotMap(slot)
+    for (const g of this.groups) {
+      if (!this.originals.has(g.textureIndex)) this.applySlotMap(g.textureIndex)
+    }
+  }
+
   clearSlotTexture(slot: number): void {
     const old = this.textures.get(slot)
     old?.dispose()
@@ -565,6 +584,7 @@ export class MeshViewer {
   private clearOriginals(): void {
     for (const tex of this.originals.values()) tex.dispose()
     this.originals.clear()
+    this.hiddenOriginals.clear()
   }
 
   setMesh(data: MeshData): void {

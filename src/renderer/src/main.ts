@@ -148,6 +148,7 @@ app.innerHTML =
         <div class="fr-inline" style="gap:6px;flex-wrap:wrap">
           <button id="btnExportOriginal" type="button" disabled title="Exportar textura original del paquete">Exportar original…</button>
           <button id="btnUseOriginalAsBase" type="button" disabled title="Guardar original y usarla como textura editable">Usar como base…</button>
+          <label class="tool-toggle" title="Mostrar las texturas originales del mesh"><input id="chkShowOriginals" type="checkbox" checked /> Mostrar originales</label>
         </div>
         <div id="slotList" class="slot-list"></div>
         <div class="fr">
@@ -670,6 +671,10 @@ async function selectMesh(
     currentPackagePath = packagePath
     viewer.setMesh(mesh)
     texPanel.setMesh(mesh)
+    const chkOrig = document.getElementById('chkShowOriginals') as HTMLInputElement
+    chkOrig.checked = true
+    texPanel.setGlobalOriginalsHidden(false)
+    viewer.setAllOriginalsHidden(false)
     refreshSlotsUi()
     fillSequences(mesh)
     btnExport.disabled = false
@@ -768,18 +773,30 @@ function refreshSlotsUi(): void {
     if (slot.pngPath && slot.image) ready++
     const el = document.createElement('div')
     el.className = 'slot-item' + (slot.index === texPanel.selectedSlot ? ' active' : '')
+    const origVisible = texPanel.isOriginalVisible(slot.index)
+    const hasUser = !!(slot.pngPath || slot.image)
     const size =
-      slot.width > 0
+      hasUser && slot.width > 0
         ? `${slot.width}×${slot.height}`
-        : slot.original
+        : origVisible && slot.original
           ? `${slot.original.width}×${slot.original.height}`
           : 'sin textura'
-    const dotCls = slot.error ? 'err' : slot.pngPath || slot.original ? 'ok' : ''
+    const dotCls = slot.error
+      ? 'err'
+      : hasUser || origVisible
+        ? 'ok'
+        : ''
     let path = slot.pngPath ?? 'Arrastrá o cargá una textura'
-    if (!slot.pngPath && slot.original) {
-      path = `Original: ${slot.original.name} · ${slot.original.format} ${slot.original.width}×${slot.original.height}`
+    if (!hasUser && slot.original) {
+      path = origVisible
+        ? `Original: ${slot.original.name} · ${slot.original.format} ${slot.original.width}×${slot.original.height}`
+        : `Original oculta: ${slot.original.name}`
     }
     el.innerHTML = `<span class="slot-dot ${dotCls}"></span><div class="slot-main"><div class="slot-line1">Slot ${slot.index} · ${escapeHtml(slot.defaultName ?? '(sin textura)')} · ${size}</div><div class="slot-line2">${escapeHtml(path)}${slot.error ? ` · ${escapeHtml(slot.error)}` : ''}</div></div><span class="slot-time">${slot.lastReload ? escapeHtml(slot.lastReload) : ''}</span>`
+
+    const act = slotActionButton(slot.index, hasUser, !!slot.original, origVisible)
+    if (act) el.appendChild(act)
+
     el.addEventListener('click', () => {
       texPanel.selectSlot(slot.index)
       refreshSlotsUi()
@@ -806,6 +823,60 @@ function refreshSlotsUi(): void {
   refreshUvTemplateBgOptions()
   updateFrameUi()
   updateStatusBar()
+}
+
+function slotActionButton(
+  slotIndex: number,
+  hasUser: boolean,
+  hasOriginal: boolean,
+  origVisible: boolean
+): HTMLButtonElement | null {
+  if (!hasUser && !hasOriginal) return null
+  const btn = document.createElement('button')
+  btn.type = 'button'
+  btn.className = 'ib slot-act'
+  if (hasUser) {
+    btn.title = 'Quitar textura del usuario'
+    btn.innerHTML = icon('close')
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      void clearSlotUser(slotIndex)
+    })
+  } else if (origVisible) {
+    btn.title = 'Ocultar textura original'
+    btn.innerHTML = icon('close')
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      texPanel.setSlotOriginalHidden(slotIndex, true)
+      viewer.setSlotOriginalHidden(slotIndex, true)
+      refreshSlotsUi()
+    })
+  } else {
+    btn.title = 'Mostrar textura original'
+    btn.innerHTML = icon('restore')
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      const chk = document.getElementById('chkShowOriginals') as HTMLInputElement
+      if (!chk.checked) {
+        chk.checked = true
+        texPanel.setGlobalOriginalsHidden(false)
+        viewer.setAllOriginalsHidden(false)
+      }
+      texPanel.setSlotOriginalHidden(slotIndex, false)
+      viewer.setSlotOriginalHidden(slotIndex, false)
+      refreshSlotsUi()
+    })
+  }
+  return btn
+}
+
+async function clearSlotUser(slot: number): Promise<void> {
+  slotLoadTokens.set(slot, (slotLoadTokens.get(slot) ?? 0) + 1)
+  await api.stopWatcher(slot)
+  slotWatchPaths.delete(slot)
+  viewer.clearSlotTexture(slot)
+  texPanel.clearSlotUserTexture(slot)
+  refreshSlotsUi()
 }
 
 function syncOriginalButtons(): void {
@@ -1135,6 +1206,12 @@ document.getElementById('btnExportOriginal')!.addEventListener('click', () => {
 document.getElementById('btnUseOriginalAsBase')!.addEventListener('click', () => {
   void exportOriginalPng(true)
 })
+document.getElementById('chkShowOriginals')!.addEventListener('change', (e) => {
+  const on = (e.target as HTMLInputElement).checked
+  texPanel.setGlobalOriginalsHidden(!on)
+  viewer.setAllOriginalsHidden(!on)
+  refreshSlotsUi()
+})
 document.getElementById('chkUv')!.addEventListener('change', (e) => {
   texPanel.showUv = (e.target as HTMLInputElement).checked
   texPanel.draw()
@@ -1166,7 +1243,11 @@ document.getElementById('btnUvExport')!.addEventListener('click', async () => {
       bgWidth = slot.width || undefined
       bgHeight = slot.height || undefined
       bgSuffix = '_bg'
-    } else if (bgMode === 'original' && slot?.original) {
+    } else if (
+      bgMode === 'original' &&
+      slot?.original &&
+      texPanel.isOriginalVisible(slot.index)
+    ) {
       background = slot.original.image
       bgWidth = slot.original.width
       bgHeight = slot.original.height

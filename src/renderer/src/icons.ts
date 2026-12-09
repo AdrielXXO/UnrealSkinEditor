@@ -17,6 +17,8 @@ export const ICON_SPRITE = `<svg width="0" height="0" style="position:absolute" 
 <symbol id="i-img" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10"/><path d="M2 11l4-4 3 3 2-2 3 3"/></symbol>
 <symbol id="i-eye" viewBox="0 0 16 16"><path d="M1 8s2.5-4.5 7-4.5S15 8 15 8s-2.5 4.5-7 4.5S1 8 1 8z"/><circle cx="8" cy="8" r="2"/></symbol>
 <symbol id="i-box" viewBox="0 0 16 16"><path d="M8 1.5l6 3.5v6l-6 3.5-6-3.5v-6zM2 5l6 3.5L14 5"/></symbol>
+<symbol id="i-close" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4L4 12"/></symbol>
+<symbol id="i-restore" viewBox="0 0 16 16"><path d="M3.5 8a4.5 4.5 0 1 0 1.3-3.2"/><path d="M3.5 2.5v3h3"/></symbol>
 </defs></svg>`
 
 export function icon(name: string): string {

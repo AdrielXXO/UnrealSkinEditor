@@ -962,7 +962,7 @@ label.tool-toggle:hover {
 
 .slot-item {
   display: grid;
-  grid-template-columns: 6px 1fr auto;
+  grid-template-columns: 6px 1fr auto auto;
   gap: 8px;
   align-items: start;
   padding: 4px 8px;
@@ -980,6 +980,28 @@ label.tool-toggle:hover {
 .slot-item.active {
   background: var(--sel);
   border-left-color: var(--accent);
+}
+
+.slot-item .slot-act {
+  width: var(--h-ctrl);
+  height: var(--h-ctrl);
+  min-height: var(--h-ctrl);
+  padding: 0;
+  border: 0;
+  border-radius: var(--r);
+  background: transparent;
+  opacity: 0;
+  align-self: center;
+}
+
+.slot-item:hover .slot-act,
+.slot-item.active .slot-act {
+  opacity: 1;
+}
+
+.slot-item .slot-act:hover {
+  background: var(--hover);
+  border: 0;
 }
 
 .slot-dot {

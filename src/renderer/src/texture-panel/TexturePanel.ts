@@ -22,6 +22,7 @@ export interface SlotState {
   hasAlpha: boolean | null
   image: SlotImage | null
   original: SlotOriginal | null
+  originalHidden: boolean
   lastReload: string | null
   error: string | null
   sizeChangeWarn: string | null
@@ -66,6 +67,7 @@ export class TexturePanel {
   private pinnedUv: { u: number; v: number } | null = null
   private hoverUv: { u: number; v: number } | null = null
   private drawQueued = false
+  globalOriginalsHidden = false
 
   onSlotChange?: (slot: number) => void
   onDropTexture?: (slot: number, filePath: string, fileCount: number) => void
@@ -128,6 +130,7 @@ export class TexturePanel {
 
   setMesh(mesh: MeshData): void {
     this.mesh = mesh
+    this.globalOriginalsHidden = false
     const used = new Set<number>()
     for (const t of mesh.triangles) used.add(t.textureIndex)
     this.slots.clear()
@@ -153,10 +156,50 @@ export class TexturePanel {
     return !!this.slots.get(slot)?.original
   }
 
+  isOriginalVisible(slot = this.selectedSlot): boolean {
+    const s = this.slots.get(slot)
+    return !!s?.original && !s.originalHidden && !this.globalOriginalsHidden
+  }
+
+  setGlobalOriginalsHidden(v: boolean): void {
+    this.globalOriginalsHidden = v
+    if (!v) {
+      for (const s of this.slots.values()) s.originalHidden = false
+    }
+    this.draw()
+  }
+
+  setSlotOriginalHidden(slot: number, hidden: boolean): void {
+    const s = this.slots.get(slot)
+    if (!s) return
+    s.originalHidden = hidden
+    this.draw()
+  }
+
+  clearSlotUserTexture(slot: number): void {
+    const s = this.slots.get(slot)
+    if (!s) return
+    s.image = null
+    s.pngPath = null
+    s.sourceExt = ''
+    s.lastReload = null
+    s.error = null
+    s.sizeChangeWarn = null
+    s.hasAlpha = null
+    if (this.isOriginalVisible(slot) && s.original) {
+      s.width = s.original.width
+      s.height = s.original.height
+    } else {
+      s.width = 0
+      s.height = 0
+    }
+    this.draw()
+  }
+
   getDisplayImage(slot = this.selectedSlot): SlotImage | null {
     const s = this.slots.get(slot)
     if (!s) return null
-    return s.image ?? s.original?.image ?? null
+    return s.image ?? (this.isOriginalVisible(slot) ? s.original!.image : null)
   }
 
   setSlotOriginal(
@@ -536,6 +579,7 @@ function emptySlot(index: number, defaultName: string | null): SlotState {
     hasAlpha: null,
     image: null,
     original: null,
+    originalHidden: false,
     lastReload: null,
     error: null,
     sizeChangeWarn: null
