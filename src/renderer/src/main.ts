@@ -40,11 +40,12 @@ app.innerHTML = `
   <main class="center">
     <div class="viewport-wrap"><canvas id="viewport"></canvas></div>
     <div class="viewer-toolbar">
-      <button id="btnReset" type="button" title="R">Reset vista</button>
+      <button id="btnReset" type="button" title="Reset vista (R) · Inclinar: Q / E o Ctrl+arrastrar">Reset vista</button>
       <button id="btnAutoRot" type="button">Auto-rotar</button>
       <label><input id="chkWire" type="checkbox" /> Wireframe</label>
       <label><input id="chkGrid" type="checkbox" checked /> Grilla</label>
-      <label>Fondo <input id="bgColor" type="color" value="#121315" /></label>
+      <label>Fondo <input id="bgColor" type="color" value="#000000" /></label>
+      <label>Color mesh <input id="meshDefaultColor" type="color" value="#a0a0a0" /></label>
       <label>Iluminación
         <select id="lightMode">
           <option value="matte">Sin brillo (mate)</option>
@@ -77,6 +78,8 @@ app.innerHTML = `
       <button id="btnLoadTexture" type="button" class="primary">Cargar textura…</button>
       <label><input id="chkUv" type="checkbox" checked /> UV</label>
       <label><input id="chkUvOutline" type="checkbox" checked /> Borde</label>
+      <label><input id="chkUvMarker" type="checkbox" checked /> Marcador 3D</label>
+      <label>Color marcador <input id="markerColor" type="color" value="#ff2a2a" /></label>
       <input id="uvColor" type="color" value="#00e5ff" />
       <label>Opac. <input id="uvOpacity" type="range" min="0" max="1" step="0.05" value="0.85" /></label>
       <select id="uvSize">
@@ -165,9 +168,9 @@ function themeDefaults(theme: UiTheme): {
   gridLine: number
 } {
   if (theme === 'classic') {
-    return { bg: '#1a1d24', gridCenter: 0x444444, gridLine: 0x2a2a2a }
+    return { bg: '#000000', gridCenter: 0x444444, gridLine: 0x2a2a2a }
   }
-  return { bg: '#121315', gridCenter: 0x2a2d31, gridLine: 0x1e2124 }
+  return { bg: '#000000', gridCenter: 0x3a3f45, gridLine: 0x23262a }
 }
 
 const viewer = new MeshViewer(document.getElementById('viewport') as HTMLCanvasElement)
@@ -191,9 +194,18 @@ let packages: PackageScanResult[] = []
 let currentMesh: MeshData | null = null
 let currentPackagePath: string | null = null
 let activeMeshKey: string | null = null
+let meshGeneration = 0
 const openPackages = new Set<string>()
 const packageBuffers = new Map<string, ArrayBuffer>()
 const slotWatchPaths = new Map<number, string>()
+const slotLoadTokens = new Map<number, number>()
+
+texPanel.onUvHover = (uv) => viewer.setUvMarker('hover', texPanel.selectedSlot, uv)
+texPanel.onUvPin = (uv) => viewer.setUvMarker('pin', texPanel.selectedSlot, uv)
+texPanel.onSlotChange = () => {
+  viewer.setUvMarker('hover', texPanel.selectedSlot, null)
+  viewer.setUvMarker('pin', texPanel.selectedSlot, null)
+}
 
 function meshKey(packagePath: string, objectName: string): string {
   return `${packagePath}::${objectName}`
@@ -231,6 +243,14 @@ async function refreshConfig(): Promise<void> {
   const themeSel = document.getElementById('themeSelect') as HTMLSelectElement
   themeSel.value = cfg.uiTheme
   applyTheme(cfg.uiTheme)
+  const markerInput = document.getElementById('markerColor') as HTMLInputElement
+  markerInput.value = cfg.markerColor
+  texPanel.markerColor = cfg.markerColor
+  viewer.setUvMarkerColor(cfg.markerColor)
+  const meshColorInput = document.getElementById('meshDefaultColor') as HTMLInputElement
+  meshColorInput.value = cfg.meshDefaultColor
+  viewer.setMeshDefaultColor(cfg.meshDefaultColor)
+  texPanel.draw()
 }
 
 function totalMeshCount(): number {
@@ -327,8 +347,15 @@ async function selectMesh(
   className: string
 ): Promise<void> {
   try {
+    meshGeneration++
     await api.stopWatcher()
     slotWatchPaths.clear()
+    slotLoadTokens.clear()
+    viewer.clearSlotTextures()
+    viewer.setUvMarker('hover', texPanel.selectedSlot, null)
+    viewer.setUvMarker('pin', texPanel.selectedSlot, null)
+    texPanel.clearPin()
+    texWarn.textContent = ''
     activeMeshKey = meshKey(packagePath, objectName)
     renderPackages()
     log(`Cargando ${objectName} desde ${packagePath}…`)
@@ -423,20 +450,47 @@ function checkMaskedAlpha(warns: string[]): void {
   }
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms))
+}
+
 async function loadTextureForSlot(slot: number, filePath: string): Promise<void> {
-  try {
-    const buf = await api.readFile(filePath)
-    const state = await texPanel.setPng(slot, filePath, buf)
-    if (state.image) viewer.setSlotTexture(slot, state.image)
-    slotWatchPaths.set(slot, filePath)
-    await api.startWatcher(slot, filePath)
-    refreshSlotsUi()
-    log(`Textura slot ${slot}: ${filePath} (${state.width}×${state.height})`, 'ok')
-  } catch (err) {
-    texPanel.markReloadError(slot, err instanceof Error ? err.message : String(err))
-    log(err instanceof Error ? err.message : String(err), 'err')
-    refreshSlotsUi()
+  const gen = meshGeneration
+  const token = (slotLoadTokens.get(slot) ?? 0) + 1
+  slotLoadTokens.set(slot, token)
+  const delays = [0, 150, 300, 600]
+  let lastErr: unknown = null
+
+  for (let attempt = 0; attempt < delays.length; attempt++) {
+    if (delays[attempt] > 0) await sleep(delays[attempt])
+    if (gen !== meshGeneration || slotLoadTokens.get(slot) !== token) return
+    try {
+      const buf = await api.readFile(filePath)
+      if (gen !== meshGeneration || slotLoadTokens.get(slot) !== token) return
+      const state = await texPanel.setPng(slot, filePath, buf)
+      if (gen !== meshGeneration || slotLoadTokens.get(slot) !== token) return
+      if (state.image) viewer.setSlotTexture(slot, state.image)
+      const pathChanged = slotWatchPaths.get(slot) !== filePath
+      slotWatchPaths.set(slot, filePath)
+      if (pathChanged) {
+        await api.startWatcher(slot, filePath)
+        if (gen !== meshGeneration || slotLoadTokens.get(slot) !== token) {
+          await api.stopWatcher(slot)
+          return
+        }
+      }
+      refreshSlotsUi()
+      log(`Textura slot ${slot}: ${filePath} (${state.width}×${state.height})`, 'ok')
+      return
+    } catch (err) {
+      lastErr = err
+    }
   }
+
+  if (gen !== meshGeneration || slotLoadTokens.get(slot) !== token) return
+  texPanel.markReloadError(slot, lastErr instanceof Error ? lastErr.message : String(lastErr))
+  log(lastErr instanceof Error ? lastErr.message : String(lastErr), 'err')
+  refreshSlotsUi()
 }
 
 texPanel.onDropTexture = (slot, filePath, fileCount) => {
@@ -462,6 +516,28 @@ api.onWatcherEvent((ev) => {
     return
   }
   void loadTextureForSlot(ev.slot, watched)
+})
+
+document.getElementById('chkUvMarker')!.addEventListener('change', (e) => {
+  const on = (e.target as HTMLInputElement).checked
+  texPanel.showUvMarker = on
+  viewer.setUvMarkersVisible(on)
+  texPanel.draw()
+})
+document.getElementById('markerColor')!.addEventListener('input', (e) => {
+  const hex = (e.target as HTMLInputElement).value
+  texPanel.markerColor = hex
+  viewer.setUvMarkerColor(hex)
+  texPanel.draw()
+})
+document.getElementById('markerColor')!.addEventListener('change', async (e) => {
+  await api.setConfig({ markerColor: (e.target as HTMLInputElement).value })
+})
+document.getElementById('meshDefaultColor')!.addEventListener('input', (e) => {
+  viewer.setMeshDefaultColor((e.target as HTMLInputElement).value)
+})
+document.getElementById('meshDefaultColor')!.addEventListener('change', async (e) => {
+  await api.setConfig({ meshDefaultColor: (e.target as HTMLInputElement).value })
 })
 
 window.addEventListener('dragover', (e) => e.preventDefault())
@@ -644,13 +720,13 @@ document.getElementById('btnUvExport')!.addEventListener('click', async () => {
 })
 
 window.addEventListener('keydown', (e) => {
+  const tag = (e.target as HTMLElement).tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+  if (e.key === 'Escape') {
+    texPanel.clearPin()
+    return
+  }
   if (e.key === 'r' || e.key === 'R') {
-    if (
-      (e.target as HTMLElement).tagName === 'INPUT' ||
-      (e.target as HTMLElement).tagName === 'TEXTAREA'
-    ) {
-      return
-    }
     viewer.resetView()
   }
 })

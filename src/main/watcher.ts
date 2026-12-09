@@ -1,9 +1,18 @@
+import fs from 'node:fs'
 import path from 'node:path'
 import { BrowserWindow } from 'electron'
 import chokidar, { type FSWatcher } from 'chokidar'
 import type { WatcherEvent } from '@shared/types'
 
-const watchers = new Map<number, { watcher: FSWatcher; path: string }>()
+interface SlotWatch {
+  watcher: FSWatcher
+  path: string
+  pollListener: (curr: fs.Stats, prev: fs.Stats) => void
+  timer: ReturnType<typeof setTimeout> | null
+  lastSig: string | null
+}
+
+const watchers = new Map<number, SlotWatch>()
 
 export function stopWatcher(slot?: number): void {
   if (slot == null) {
@@ -12,7 +21,9 @@ export function stopWatcher(slot?: number): void {
   }
   const entry = watchers.get(slot)
   if (!entry) return
+  if (entry.timer) clearTimeout(entry.timer)
   void entry.watcher.close()
+  fs.unwatchFile(entry.path, entry.pollListener)
   watchers.delete(slot)
 }
 
@@ -24,31 +35,77 @@ export function watchTextureFile(
   stopWatcher(slot)
   const resolved = path.resolve(filePath)
 
+  const entry: SlotWatch = {
+    watcher: null as unknown as FSWatcher,
+    path: resolved,
+    pollListener: () => undefined,
+    timer: null,
+    lastSig: null
+  }
+
+  const emitChange = (): void => {
+    try {
+      const st = fs.statSync(resolved)
+      if (!st.isFile() || st.size <= 0) return
+      const sig = `${st.mtimeMs}|${st.size}`
+      if (sig === entry.lastSig) return
+      entry.lastSig = sig
+      const payload: WatcherEvent = {
+        slot,
+        path: resolved,
+        kind: 'change',
+        timestamp: Date.now()
+      }
+      win?.webContents.send('watcher:event', payload)
+    } catch {
+      // archivo ausente: el polling detecta cuando reaparece
+    }
+  }
+
+  const schedule = (): void => {
+    if (entry.timer) clearTimeout(entry.timer)
+    entry.timer = setTimeout(() => {
+      entry.timer = null
+      emitChange()
+    }, 250)
+  }
+
+  entry.pollListener = () => schedule()
+
   const watcher = chokidar.watch(resolved, {
     ignoreInitial: true,
+    atomic: 400,
     awaitWriteFinish: {
-      stabilityThreshold: 200,
-      pollInterval: 50
+      stabilityThreshold: 300,
+      pollInterval: 100
     }
   })
+  entry.watcher = watcher
 
-  const emit = (kind: WatcherEvent['kind'], message?: string): void => {
+  watcher.on('change', () => schedule())
+  watcher.on('add', () => schedule())
+  watcher.on('unlink', () => {
+    // no emitir recarga; el polling detecta reaparición
+  })
+  watcher.on('error', (err) => {
     const payload: WatcherEvent = {
       slot,
       path: resolved,
-      kind,
-      message,
+      kind: 'error',
+      message: err instanceof Error ? err.message : String(err),
       timestamp: Date.now()
     }
     win?.webContents.send('watcher:event', payload)
+  })
+
+  fs.watchFile(resolved, { interval: 700, persistent: false }, entry.pollListener)
+
+  try {
+    const st = fs.statSync(resolved)
+    entry.lastSig = `${st.mtimeMs}|${st.size}`
+  } catch {
+    entry.lastSig = null
   }
 
-  watcher.on('change', () => emit('change'))
-  watcher.on('add', () => emit('add'))
-  watcher.on('unlink', () => emit('unlink', 'El archivo desapareció temporalmente'))
-  watcher.on('error', (err) =>
-    emit('error', err instanceof Error ? err.message : String(err))
-  )
-
-  watchers.set(slot, { watcher, path: resolved })
+  watchers.set(slot, entry)
 }

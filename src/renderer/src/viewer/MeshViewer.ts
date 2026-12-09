@@ -1,6 +1,13 @@
 import * as THREE from 'three'
 import { TrackballControls } from 'three/examples/jsm/controls/TrackballControls.js'
 import type { LightingMode, MeshData, MeshTriangleData } from '@shared/types'
+import {
+  buildUvIndex,
+  flagSet,
+  queryUvIndex,
+  type UvHit,
+  type UvIndex
+} from './uvIndex'
 
 export type MaterialModeKey = string
 
@@ -8,20 +15,11 @@ type TexturedMaterial = THREE.Material & {
   map: THREE.Texture | null
   wireframe: boolean
   needsUpdate: boolean
+  color: THREE.Color
 }
 
 function unrealToThree(x: number, y: number, z: number): THREE.Vector3 {
-  // UE1 left-handed: X forward, Y right, Z up → three.x=X, three.y=Z, three.z=Y
   return new THREE.Vector3(x, z, y)
-}
-
-function flagSet(names: string[]): Set<string> {
-  const s = new Set<string>()
-  for (const n of names) {
-    s.add(n)
-    if (n.startsWith('PF_')) s.add(n.slice(3))
-  }
-  return s
 }
 
 function materialKey(flags: number, textureIndex: number, flagNames: string[]): MaterialModeKey {
@@ -34,6 +32,20 @@ function materialKey(flags: number, textureIndex: number, flagNames: string[]): 
   return `${parts.join('|')}|f${flags}`
 }
 
+function parseHex(hex: string): number {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim())
+  return m ? parseInt(m[1], 16) : 0xff2a2a
+}
+
+function contrastRing(hex: string): number {
+  const n = parseHex(hex)
+  const r = ((n >> 16) & 255) / 255
+  const g = ((n >> 8) & 255) / 255
+  const b = (n & 255) / 255
+  const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+  return luma < 0.6 ? 0xffffff : 0x000000
+}
+
 interface GroupBuild {
   key: MaterialModeKey
   textureIndex: number
@@ -44,6 +56,15 @@ interface GroupBuild {
   vertexIndices: number[]
 }
 
+interface MarkerItem {
+  solid: THREE.Mesh
+  ghost: THREE.Mesh
+  ring: THREE.Mesh | null
+}
+
+const ROLL_SPEED = THREE.MathUtils.degToRad(70)
+const MAX_MARKERS = 8
+
 export class MeshViewer {
   readonly renderer: THREE.WebGLRenderer
   readonly scene: THREE.Scene
@@ -52,8 +73,9 @@ export class MeshViewer {
 
   private meshRoot = new THREE.Group()
   private grid: THREE.GridHelper
-  private gridCenterColor = 0x2a2d31
-  private gridLineColor = 0x1e2124
+  private gridCenterColor = 0x3a3f45
+  private gridLineColor = 0x23262a
+  private gridY = 0
   private animId = 0
   private meshData: MeshData | null = null
   private groups: Array<{
@@ -66,6 +88,8 @@ export class MeshViewer {
   }> = []
   private textures = new Map<number, THREE.Texture>()
   private placeholderTex: THREE.Texture
+  private placeholderCanvas: HTMLCanvasElement
+  private meshDefaultColor = '#a0a0a0'
   private lightingMode: LightingMode = 'matte'
 
   playing = true
@@ -80,6 +104,53 @@ export class MeshViewer {
   drawScale = 1
   private clock = new THREE.Clock()
 
+  private rollKeys = new Set<'KeyQ' | 'KeyE'>()
+  private pointerInside = false
+  private ctrlRollActive = false
+  private ctrlRollLastX = 0
+  private ctrlHeld = false
+
+  private uvIndexCache = new Map<number, UvIndex>()
+  private markersVisible = true
+  private markerColorHex = '#ff2a2a'
+  private hoverHits: UvHit[] = []
+  private pinHits: UvHit[] = []
+  private hoverGroup = new THREE.Group()
+  private pinGroup = new THREE.Group()
+  private hoverPool: MarkerItem[] = []
+  private pinPool: MarkerItem[] = []
+  private hoverSolidMat!: THREE.MeshBasicMaterial
+  private hoverGhostMat!: THREE.MeshBasicMaterial
+  private pinSolidMat!: THREE.MeshBasicMaterial
+  private pinGhostMat!: THREE.MeshBasicMaterial
+  private pinRingMat!: THREE.MeshBasicMaterial
+  private sphereGeo!: THREE.SphereGeometry
+  private ringGeo!: THREE.RingGeometry
+
+  private onKeyDown = (e: KeyboardEvent): void => this.handleKeyDown(e)
+  private onKeyUp = (e: KeyboardEvent): void => this.handleKeyUp(e)
+  private shiftHeld = false
+
+  private onBlur = (): void => {
+    this.rollKeys.clear()
+    this.ctrlHeld = false
+    this.shiftHeld = false
+    this.updateCursor()
+  }
+  private onPointerEnter = (): void => {
+    this.pointerInside = true
+  }
+  private onPointerLeave = (): void => {
+    this.pointerInside = false
+    this.updateCursor()
+  }
+  private onCtrlPointerDown = (e: PointerEvent): void => this.handleCtrlPointerDown(e)
+  private onCtrlPointerMove = (e: PointerEvent): void => this.handleCtrlPointerMove(e)
+  private onCtrlPointerUp = (e: PointerEvent): void => this.handleCtrlPointerUp(e)
+  private onCanvasPointerDownFocus = (): void => {
+    this.canvas.focus()
+  }
+
   onFrame?: (frame: number, total: number) => void
 
   constructor(private canvas: HTMLCanvasElement) {
@@ -88,11 +159,12 @@ export class MeshViewer {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
 
     this.scene = new THREE.Scene()
-    this.scene.background = new THREE.Color(0x121315)
+    this.scene.background = new THREE.Color(0x000000)
     this.scene.add(this.meshRoot)
 
     this.camera = new THREE.PerspectiveCamera(45, 1, 1, 10000)
-    this.camera.position.set(0, 80, 160)
+    this.camera.position.set(120, 0, 0)
+    this.camera.up.set(0, 1, 0)
 
     this.controls = new TrackballControls(this.camera, canvas)
     this.controls.rotateSpeed = 3
@@ -109,7 +181,16 @@ export class MeshViewer {
     this.grid = new THREE.GridHelper(200, 20, this.gridCenterColor, this.gridLineColor)
     this.scene.add(this.grid)
 
-    this.placeholderTex = this.makePlaceholderTexture()
+    this.placeholderCanvas = document.createElement('canvas')
+    this.placeholderCanvas.width = 64
+    this.placeholderCanvas.height = 64
+    this.placeholderTex = new THREE.CanvasTexture(this.placeholderCanvas)
+    this.placeholderTex.colorSpace = THREE.SRGBColorSpace
+    this.placeholderTex.flipY = false
+    this.paintPlaceholder(this.meshDefaultColor)
+
+    this.initMarkers()
+    this.bindInput()
     this.resize()
     this.tick()
   }
@@ -128,6 +209,7 @@ export class MeshViewer {
     if (Array.isArray(mats)) mats.forEach((m) => m.dispose())
     else mats.dispose()
     this.grid = new THREE.GridHelper(200, 20, centerHex, lineHex)
+    this.grid.position.y = this.gridY
     this.grid.visible = visible
     this.scene.add(this.grid)
   }
@@ -159,10 +241,27 @@ export class MeshViewer {
     }
   }
 
+  setMeshDefaultColor(hex: string): void {
+    this.meshDefaultColor = hex
+    this.paintPlaceholder(hex)
+    this.placeholderTex.needsUpdate = true
+  }
+
+  setUvMarkerColor(hex: string): void {
+    this.markerColorHex = hex
+    const c = new THREE.Color(parseHex(hex))
+    this.hoverSolidMat.color.copy(c)
+    this.hoverGhostMat.color.copy(c)
+    this.pinSolidMat.color.copy(c)
+    this.pinGhostMat.color.copy(c)
+    this.pinRingMat.color.setHex(contrastRing(hex))
+  }
+
   private createMaterial(flags: Set<string>, textureIndex: number): THREE.Material {
+    const hasUserTex = this.textures.has(textureIndex)
     const map = this.textures.get(textureIndex) ?? this.placeholderTex
     const common = {
-      color: 0xcccccc,
+      color: hasUserTex ? 0xcccccc : 0xffffff,
       map,
       wireframe: this.wireframe,
       side: flags.has('TwoSided') ? THREE.DoubleSide : THREE.FrontSide,
@@ -194,7 +293,10 @@ export class MeshViewer {
 
   setDrawScale(s: number): void {
     this.drawScale = s
-    if (this.meshData) this.applyRootScale()
+    if (this.meshData) {
+      this.applyRootScale()
+      this.frameCamera()
+    }
   }
 
   setSlotTexture(slot: number, image: HTMLImageElement | HTMLCanvasElement | ImageBitmap): void {
@@ -213,6 +315,7 @@ export class MeshViewer {
     for (const g of this.groups) {
       if (g.textureIndex === slot) {
         g.material.map = tex
+        g.material.color.setHex(0xcccccc)
         g.material.needsUpdate = true
       }
     }
@@ -225,13 +328,27 @@ export class MeshViewer {
     for (const g of this.groups) {
       if (g.textureIndex === slot) {
         g.material.map = this.placeholderTex
+        g.material.color.setHex(0xffffff)
         g.material.needsUpdate = true
       }
     }
   }
 
+  clearSlotTextures(): void {
+    for (const tex of this.textures.values()) tex.dispose()
+    this.textures.clear()
+    for (const g of this.groups) {
+      g.material.map = this.placeholderTex
+      g.material.color.setHex(0xffffff)
+      g.material.needsUpdate = true
+    }
+  }
+
   setMesh(data: MeshData): void {
+    this.clearSlotTextures()
     this.clearMesh()
+    this.clearUvMarkers()
+    this.uvIndexCache.clear()
     this.meshData = data
     this.sequenceIndex = Math.max(
       0,
@@ -291,8 +408,8 @@ export class MeshViewer {
     }
 
     this.applyRootScale()
-    this.frameCamera()
     this.applyFrame(this.currentFrame())
+    this.frameCamera()
   }
 
   getSequences(): MeshData['sequences'] {
@@ -349,7 +466,34 @@ export class MeshViewer {
   }
 
   resetView(): void {
+    this.rollKeys.clear()
+    this.ctrlRollActive = false
     this.frameCamera()
+  }
+
+  setUvMarkersVisible(v: boolean): void {
+    this.markersVisible = v
+    this.hoverGroup.visible = v && this.hoverHits.length > 0
+    this.pinGroup.visible = v && this.pinHits.length > 0
+  }
+
+  setUvMarker(
+    kind: 'hover' | 'pin',
+    slot: number,
+    uv: { u: number; v: number } | null
+  ): void {
+    if (!this.meshData || uv == null) {
+      if (kind === 'hover') this.hoverHits = []
+      else this.pinHits = []
+      this.updateMarkerVisibility()
+      return
+    }
+    const idx = this.getUvIndex(slot)
+    const hits = queryUvIndex(idx, this.meshData, uv.u, uv.v, MAX_MARKERS)
+    if (kind === 'hover') this.hoverHits = hits
+    else this.pinHits = hits
+    this.updateMarkerVisibility()
+    this.updateMarkerPositions()
   }
 
   resize(): void {
@@ -364,10 +508,283 @@ export class MeshViewer {
 
   dispose(): void {
     cancelAnimationFrame(this.animId)
+    this.unbindInput()
     this.clearMesh()
+    this.clearUvMarkers()
+    this.disposeMarkers()
     this.placeholderTex.dispose()
     this.controls.dispose()
     this.renderer.dispose()
+  }
+
+  private initMarkers(): void {
+    this.sphereGeo = new THREE.SphereGeometry(1, 16, 12)
+    this.ringGeo = new THREE.RingGeometry(1.1, 1.4, 24)
+    this.hoverSolidMat = new THREE.MeshBasicMaterial({ color: 0xff2a2a })
+    this.hoverGhostMat = new THREE.MeshBasicMaterial({
+      color: 0xff2a2a,
+      transparent: true,
+      opacity: 0.3,
+      depthTest: false,
+      depthWrite: false
+    })
+    this.pinSolidMat = new THREE.MeshBasicMaterial({ color: 0xff2a2a })
+    this.pinGhostMat = new THREE.MeshBasicMaterial({
+      color: 0xff2a2a,
+      transparent: true,
+      opacity: 0.3,
+      depthTest: false,
+      depthWrite: false
+    })
+    this.pinRingMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      side: THREE.DoubleSide,
+      depthTest: false,
+      depthWrite: false
+    })
+    for (let i = 0; i < MAX_MARKERS; i++) {
+      this.hoverPool.push(this.makeMarker(false))
+      this.pinPool.push(this.makeMarker(true))
+    }
+    this.hoverGroup.visible = false
+    this.pinGroup.visible = false
+    this.scene.add(this.hoverGroup, this.pinGroup)
+  }
+
+  private makeMarker(withRing: boolean): MarkerItem {
+    const solid = new THREE.Mesh(
+      this.sphereGeo,
+      withRing ? this.pinSolidMat : this.hoverSolidMat
+    )
+    const ghost = new THREE.Mesh(
+      this.sphereGeo,
+      withRing ? this.pinGhostMat : this.hoverGhostMat
+    )
+    ghost.renderOrder = 999
+    const group = withRing ? this.pinGroup : this.hoverGroup
+    group.add(solid, ghost)
+    let ring: THREE.Mesh | null = null
+    if (withRing) {
+      ring = new THREE.Mesh(this.ringGeo, this.pinRingMat)
+      ring.renderOrder = 1000
+      group.add(ring)
+    }
+    solid.visible = false
+    ghost.visible = false
+    if (ring) ring.visible = false
+    return { solid, ghost, ring }
+  }
+
+  private disposeMarkers(): void {
+    this.scene.remove(this.hoverGroup, this.pinGroup)
+    this.sphereGeo.dispose()
+    this.ringGeo.dispose()
+    this.hoverSolidMat.dispose()
+    this.hoverGhostMat.dispose()
+    this.pinSolidMat.dispose()
+    this.pinGhostMat.dispose()
+    this.pinRingMat.dispose()
+  }
+
+  private clearUvMarkers(): void {
+    this.hoverHits = []
+    this.pinHits = []
+    this.updateMarkerVisibility()
+  }
+
+  private updateMarkerVisibility(): void {
+    this.hoverGroup.visible = this.markersVisible && this.hoverHits.length > 0
+    this.pinGroup.visible = this.markersVisible && this.pinHits.length > 0
+  }
+
+  private getUvIndex(slot: number): UvIndex {
+    let idx = this.uvIndexCache.get(slot)
+    if (!idx && this.meshData) {
+      idx = buildUvIndex(this.meshData, slot, (ti) =>
+        flagSet(this.meshData!.polyFlagNames[ti] ?? []).has('Invisible')
+      )
+      this.uvIndexCache.set(slot, idx)
+    }
+    return idx ?? { cells: [], grid: 32 }
+  }
+
+  private frameBlend(): { f0: number; f1: number; t: number } | null {
+    const data = this.meshData
+    if (!data) return null
+    const seq = data.sequences[this.sequenceIndex]
+    let local = this.sequenceTime
+    let count = data.animFrames
+    let start = 0
+    if (seq && seq.frameCount > 0) {
+      start = seq.startFrame
+      count = seq.frameCount
+    }
+    if (count <= 0) return null
+    const fa = Math.floor(local)
+    const fb = this.loop ? (fa + 1) % count : Math.min(fa + 1, count - 1)
+    const t = local - fa
+    return {
+      f0: start + Math.min(fa, count - 1),
+      f1: start + fb,
+      t
+    }
+  }
+
+  private vertexPos(vi: number, blend: { f0: number; f1: number; t: number }): THREE.Vector3 {
+    const data = this.meshData!
+    const o0 = this.frameVertexOffset(blend.f0, vi, data.frameVerts)
+    const o1 = this.frameVertexOffset(blend.f1, vi, data.frameVerts)
+    const x = data.vertices[o0] + (data.vertices[o1] - data.vertices[o0]) * blend.t
+    const y = data.vertices[o0 + 1] + (data.vertices[o1 + 1] - data.vertices[o0 + 1]) * blend.t
+    const z = data.vertices[o0 + 2] + (data.vertices[o1 + 2] - data.vertices[o0 + 2]) * blend.t
+    return unrealToThree(x, y, z)
+  }
+
+  private updateMarkerPositions(): void {
+    const blend = this.frameBlend()
+    if (!blend || !this.meshData) return
+    this.placeHits(this.hoverHits, this.hoverPool, false, blend)
+    this.placeHits(this.pinHits, this.pinPool, true, blend)
+  }
+
+  private placeHits(
+    hits: UvHit[],
+    pool: MarkerItem[],
+    withRing: boolean,
+    blend: { f0: number; f1: number; t: number }
+  ): void {
+    for (let i = 0; i < pool.length; i++) {
+      const item = pool[i]
+      const hit = hits[i]
+      if (!hit) {
+        item.solid.visible = false
+        item.ghost.visible = false
+        if (item.ring) item.ring.visible = false
+        continue
+      }
+      const tri = this.meshData!.triangles[hit.tri]
+      const p1 = this.vertexPos(tri.vertexIndex1, blend)
+      const p2 = this.vertexPos(tri.vertexIndex2, blend)
+      const p3 = this.vertexPos(tri.vertexIndex3, blend)
+      const local = new THREE.Vector3()
+        .addScaledVector(p1, hit.b1)
+        .addScaledVector(p2, hit.b2)
+        .addScaledVector(p3, hit.b3)
+      const world = this.meshRoot.localToWorld(local)
+      const scale = this.camera.position.distanceTo(world) * 0.012 * (withRing ? 1.4 : 1)
+      for (const m of [item.solid, item.ghost]) {
+        m.visible = true
+        m.position.copy(world)
+        m.scale.setScalar(scale)
+      }
+      if (item.ring) {
+        item.ring.visible = true
+        item.ring.position.copy(world)
+        item.ring.scale.setScalar(scale)
+        item.ring.quaternion.copy(this.camera.quaternion)
+      }
+    }
+  }
+
+  private bindInput(): void {
+    this.canvas.tabIndex = 0
+    this.canvas.style.outline = 'none'
+    this.canvas.addEventListener('pointerenter', this.onPointerEnter)
+    this.canvas.addEventListener('pointerleave', this.onPointerLeave)
+    this.canvas.addEventListener('pointerdown', this.onCanvasPointerDownFocus)
+    this.canvas.addEventListener('pointerdown', this.onCtrlPointerDown, { capture: true })
+    this.canvas.addEventListener('pointermove', this.onCtrlPointerMove)
+    this.canvas.addEventListener('pointerup', this.onCtrlPointerUp)
+    this.canvas.addEventListener('pointercancel', this.onCtrlPointerUp)
+    window.addEventListener('keydown', this.onKeyDown)
+    window.addEventListener('keyup', this.onKeyUp)
+    window.addEventListener('blur', this.onBlur)
+  }
+
+  private unbindInput(): void {
+    this.canvas.removeEventListener('pointerenter', this.onPointerEnter)
+    this.canvas.removeEventListener('pointerleave', this.onPointerLeave)
+    this.canvas.removeEventListener('pointerdown', this.onCanvasPointerDownFocus)
+    this.canvas.removeEventListener('pointerdown', this.onCtrlPointerDown, {
+      capture: true
+    } as EventListenerOptions)
+    this.canvas.removeEventListener('pointermove', this.onCtrlPointerMove)
+    this.canvas.removeEventListener('pointerup', this.onCtrlPointerUp)
+    this.canvas.removeEventListener('pointercancel', this.onCtrlPointerUp)
+    window.removeEventListener('keydown', this.onKeyDown)
+    window.removeEventListener('keyup', this.onKeyUp)
+    window.removeEventListener('blur', this.onBlur)
+  }
+
+  private isTypingTarget(t: EventTarget | null): boolean {
+    if (!(t instanceof HTMLElement)) return false
+    const tag = t.tagName
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable
+  }
+
+  private handleKeyDown(e: KeyboardEvent): void {
+    this.shiftHeld = e.shiftKey
+    if (e.key === 'Control') {
+      this.ctrlHeld = true
+      this.updateCursor()
+    }
+    if (this.isTypingTarget(e.target)) return
+    if (e.ctrlKey || e.altKey || e.metaKey) return
+    if (e.code !== 'KeyQ' && e.code !== 'KeyE') return
+    if (!this.pointerInside && document.activeElement !== this.canvas) return
+    this.rollKeys.add(e.code)
+    e.preventDefault()
+  }
+
+  private handleKeyUp(e: KeyboardEvent): void {
+    this.shiftHeld = e.shiftKey
+    if (e.key === 'Control') {
+      this.ctrlHeld = false
+      this.updateCursor()
+    }
+    if (e.code === 'KeyQ' || e.code === 'KeyE') this.rollKeys.delete(e.code)
+  }
+
+  private handleCtrlPointerDown(e: PointerEvent): void {
+    if (e.button !== 0 || !e.ctrlKey) return
+    e.stopImmediatePropagation()
+    e.preventDefault()
+    this.ctrlRollActive = true
+    this.ctrlRollLastX = e.clientX
+    this.canvas.setPointerCapture(e.pointerId)
+    this.updateCursor()
+  }
+
+  private handleCtrlPointerMove(e: PointerEvent): void {
+    if (!this.ctrlRollActive) {
+      this.ctrlHeld = e.ctrlKey
+      this.updateCursor()
+      return
+    }
+    const dx = e.clientX - this.ctrlRollLastX
+    this.ctrlRollLastX = e.clientX
+    this.rollCamera(-dx * 0.008)
+  }
+
+  private handleCtrlPointerUp(e: PointerEvent): void {
+    if (!this.ctrlRollActive) return
+    this.ctrlRollActive = false
+    try {
+      this.canvas.releasePointerCapture(e.pointerId)
+    } catch {
+      /* ignore */
+    }
+    this.updateCursor()
+  }
+
+  private updateCursor(): void {
+    this.canvas.style.cursor =
+      this.ctrlRollActive || (this.ctrlHeld && this.pointerInside) ? 'ew-resize' : ''
+  }
+
+  private rollCamera(angle: number): void {
+    const dir = this.controls.target.clone().sub(this.camera.position).normalize()
+    this.camera.up.applyAxisAngle(dir, angle).normalize()
   }
 
   private clearMesh(): void {
@@ -384,7 +801,6 @@ export class MeshViewer {
   }
 
   private pushTriangle(g: GroupBuild, data: MeshData, tri: MeshTriangleData): void {
-    // Reflection (axis swap) → reverse winding
     const corners = [
       { vi: tri.vertexIndex3, u: tri.u3, v: tri.v3 },
       { vi: tri.vertexIndex2, u: tri.u2, v: tri.v2 },
@@ -409,80 +825,70 @@ export class MeshViewer {
   private applyFrame(frameA: number): void {
     const data = this.meshData
     if (!data) return
-
-    const seq = data.sequences[this.sequenceIndex]
-    let local = this.sequenceTime
-    let count = data.animFrames
-    let start = 0
-    if (seq && seq.frameCount > 0) {
-      start = seq.startFrame
-      count = seq.frameCount
-    }
-    if (count <= 0) return
-
-    const fa = Math.floor(local)
-    const fb = this.loop ? (fa + 1) % count : Math.min(fa + 1, count - 1)
-    const t = local - fa
-    const frame0 = start + Math.min(fa, count - 1)
-    const frame1 = start + fb
+    const blend = this.frameBlend()
+    if (!blend) return
 
     for (const g of this.groups) {
       const pos = g.geometry.getAttribute('position') as THREE.BufferAttribute
       for (let i = 0; i < g.vertexIndices.length; i++) {
-        const vi = g.vertexIndices[i]
-        const o0 = this.frameVertexOffset(frame0, vi, data.frameVerts)
-        const o1 = this.frameVertexOffset(frame1, vi, data.frameVerts)
-        const x0 = data.vertices[o0]
-        const y0 = data.vertices[o0 + 1]
-        const z0 = data.vertices[o0 + 2]
-        const x1 = data.vertices[o1]
-        const y1 = data.vertices[o1 + 1]
-        const z1 = data.vertices[o1 + 2]
-        const x = x0 + (x1 - x0) * t
-        const y = y0 + (y1 - y0) * t
-        const z = z0 + (z1 - z0) * t
-        const p = unrealToThree(x, y, z)
+        const p = this.vertexPos(g.vertexIndices[i], blend)
         pos.setXYZ(i, p.x, p.y, p.z)
       }
       pos.needsUpdate = true
       g.geometry.computeVertexNormals()
     }
 
+    const seq = data.sequences[this.sequenceIndex]
+    const count = seq && seq.frameCount > 0 ? seq.frameCount : data.animFrames
     this.onFrame?.(frameA, count)
   }
 
+  private computeFrameBounds(): THREE.Box3 {
+    const box = new THREE.Box3()
+    const data = this.meshData
+    if (!data || data.frameVerts <= 0) return box
+    const seq = data.sequences[this.sequenceIndex]
+    const frame =
+      seq && seq.frameCount > 0 ? seq.startFrame : 0
+    const s = this.drawScale
+    for (let vi = 0; vi < data.frameVerts; vi++) {
+      const o = this.frameVertexOffset(frame, vi, data.frameVerts)
+      const p = unrealToThree(data.vertices[o], data.vertices[o + 1], data.vertices[o + 2])
+      box.expandByPoint(new THREE.Vector3(p.x * s, p.y * s, p.z * s))
+    }
+    return box
+  }
+
   private frameCamera(): void {
-    const box = new THREE.Box3().setFromObject(this.meshRoot)
+    this.camera.up.set(0, 1, 0)
+    this.meshRoot.rotation.set(0, 0, 0)
+
+    const box = this.computeFrameBounds()
     if (box.isEmpty()) return
     const size = box.getSize(new THREE.Vector3())
     const center = box.getCenter(new THREE.Vector3())
     const maxDim = Math.max(size.x, size.y, size.z, 1)
-    const dist = maxDim * 2.2
+    const tanH = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))
+    const dist =
+      size.x / 2 +
+      1.25 * Math.max(size.y / (2 * tanH), size.z / (2 * tanH * this.camera.aspect))
+
+    this.gridY = box.min.y
+    this.grid.position.y = this.gridY
+
     this.controls.target.copy(center)
-    this.camera.position.set(center.x + dist * 0.35, center.y + dist * 0.45, center.z + dist)
+    this.camera.position.set(center.x + dist, center.y, center.z)
     this.camera.near = Math.max(0.1, maxDim / 200)
     this.camera.far = Math.max(1000, maxDim * 50)
     this.camera.updateProjectionMatrix()
+    this.camera.lookAt(center)
     this.controls.update()
   }
 
-  private makePlaceholderTexture(): THREE.Texture {
-    const c = document.createElement('canvas')
-    c.width = 64
-    c.height = 64
-    const ctx = c.getContext('2d')!
-    ctx.fillStyle = '#888'
+  private paintPlaceholder(hex: string): void {
+    const ctx = this.placeholderCanvas.getContext('2d')!
+    ctx.fillStyle = hex
     ctx.fillRect(0, 0, 64, 64)
-    ctx.fillStyle = '#666'
-    for (let y = 0; y < 8; y++) {
-      for (let x = 0; x < 8; x++) {
-        if ((x + y) % 2 === 0) ctx.fillRect(x * 8, y * 8, 8, 8)
-      }
-    }
-    const tex = new THREE.CanvasTexture(c)
-    tex.colorSpace = THREE.SRGBColorSpace
-    tex.flipY = false
-    return tex
   }
 
   private tick = (): void => {
@@ -491,6 +897,13 @@ export class MeshViewer {
     if (this.autoRotate) {
       this.meshRoot.rotation.y += dt * 0.4
     }
+
+    if (this.rollKeys.size > 0) {
+      const mul = this.shiftHeld ? 0.25 : 1
+      if (this.rollKeys.has('KeyE')) this.rollCamera(-ROLL_SPEED * dt * mul)
+      if (this.rollKeys.has('KeyQ')) this.rollCamera(+ROLL_SPEED * dt * mul)
+    }
+
     if (this.playing && !this.scrubbing && this.meshData) {
       const seq = this.meshData.sequences[this.sequenceIndex]
       const rate = (seq?.rate || 30) * this.speed
@@ -505,6 +918,11 @@ export class MeshViewer {
       }
       this.applyFrame(this.currentFrame())
     }
+
+    if (this.markersVisible && (this.hoverHits.length > 0 || this.pinHits.length > 0)) {
+      this.updateMarkerPositions()
+    }
+
     this.controls.update()
     this.renderer.render(this.scene, this.camera)
   }

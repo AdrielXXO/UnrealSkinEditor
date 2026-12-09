@@ -2,7 +2,7 @@
 :root,
 :root[data-theme='unreal'] {
   --bg: #0e0f11;
-  --panel: #16181b;
+  --panel: #121212;
   --ctrl: #1e2125;
   --panel-2: var(--ctrl);
   --ctrl-hover: #262a2f;
@@ -18,7 +18,7 @@
   --warn: #e0b050;
   --danger: #e5686a;
   --ok: #5bcb7e;
-  --vp: #121315;
+  --vp: #000000;
   --uv-check-a: #1c1e21;
   --uv-check-b: #17191c;
   --uv-empty: #23262a;
@@ -45,7 +45,7 @@
   --warn: #f0c674;
   --danger: #e35d6a;
   --ok: #3ecf8e;
-  --vp: #1a1d24;
+  --vp: #000000;
   --uv-check-a: #3a3a3a;
   --uv-check-b: #2a2a2a;
   --uv-empty: #ddd;

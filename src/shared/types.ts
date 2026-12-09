@@ -32,6 +32,8 @@ export interface AppConfig {
   lastExportDir: string | null
   lightingMode: LightingMode
   uiTheme: UiTheme
+  markerColor: string
+  meshDefaultColor: string
 }
 
 export const LIGHTING_MODES: LightingMode[] = ['matte', 'shiny', 'unlit']

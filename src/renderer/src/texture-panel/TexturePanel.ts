@@ -19,6 +19,17 @@ export interface SlotState {
 
 const SUPPORTED_EXT = new Set(['png', 'bmp', 'jpg', 'jpeg', 'tga'])
 
+function contrastStroke(hex: string): string {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim())
+  if (!m) return '#ffffff'
+  const n = parseInt(m[1], 16)
+  const r = ((n >> 16) & 255) / 255
+  const g = ((n >> 8) & 255) / 255
+  const b = (n & 255) / 255
+  const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+  return luma < 0.6 ? '#ffffff' : '#000000'
+}
+
 export class TexturePanel {
   private canvas: HTMLCanvasElement
   private ctx: CanvasRenderingContext2D
@@ -30,6 +41,8 @@ export class TexturePanel {
   selectedSlot = 0
   showUv = true
   uvOutline = true
+  showUvMarker = true
+  markerColor = '#ff2a2a'
   uvColor = '#00e5ff'
   uvOpacity = 0.85
   private zoom = 1
@@ -38,11 +51,18 @@ export class TexturePanel {
   private dragging = false
   private lastX = 0
   private lastY = 0
+  private downX = 0
+  private downY = 0
+  private pinnedUv: { u: number; v: number } | null = null
+  private hoverUv: { u: number; v: number } | null = null
+  private drawQueued = false
 
   onSlotChange?: (slot: number) => void
   onDropTexture?: (slot: number, filePath: string, fileCount: number) => void
   onDropUnsupported?: (fileName: string) => void
   getPathForFile?: (file: File) => string
+  onUvHover?: (uv: { u: number; v: number } | null) => void
+  onUvPin?: (uv: { u: number; v: number } | null) => void
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
@@ -76,6 +96,9 @@ export class TexturePanel {
     this.zoom = 1
     this.panX = 0
     this.panY = 0
+    this.clearPin()
+    this.hoverUv = null
+    this.onUvHover?.(null)
     this.draw()
   }
 
@@ -85,8 +108,15 @@ export class TexturePanel {
 
   selectSlot(index: number): void {
     this.selectedSlot = index
+    this.clearPin()
     this.onSlotChange?.(index)
     this.draw()
+  }
+
+  clearPin(): void {
+    this.pinnedUv = null
+    this.onUvPin?.(null)
+    this.requestDraw()
   }
 
   async setPng(slot: number, filePath: string, buffer: ArrayBuffer): Promise<SlotState> {
@@ -190,12 +220,18 @@ export class TexturePanel {
     this.draw()
   }
 
-  draw(): void {
+  requestDraw(): void {
+    if (this.drawQueued) return
+    this.drawQueued = true
+    requestAnimationFrame(() => {
+      this.drawQueued = false
+      this.draw()
+    })
+  }
+
+  private imageRect(): { x: number; y: number; dw: number; dh: number } {
     const w = this.canvas.clientWidth
     const h = this.canvas.clientHeight
-    this.ctx.clearRect(0, 0, w, h)
-    this.drawChecker(w, h)
-
     const slot = this.slots.get(this.selectedSlot)
     const img = slot?.image
     const base = img ? Math.min(w, h) * 0.85 : Math.min(w, h) * 0.7
@@ -205,6 +241,30 @@ export class TexturePanel {
     const dh = size.height * scale
     const x = w / 2 - dw / 2 + this.panX
     const y = h / 2 - dh / 2 + this.panY
+    return { x, y, dw, dh }
+  }
+
+  private clientToUv(clientX: number, clientY: number): { u: number; v: number } | null {
+    const rect = this.canvas.getBoundingClientRect()
+    const px = clientX - rect.left
+    const py = clientY - rect.top
+    const { x, y, dw, dh } = this.imageRect()
+    if (dw <= 0 || dh <= 0) return null
+    const u = ((px - x) / dw) * 256
+    const v = ((py - y) / dh) * 256
+    if (u < 0 || u >= 256 || v < 0 || v >= 256) return null
+    return { u, v }
+  }
+
+  draw(): void {
+    const w = this.canvas.clientWidth
+    const h = this.canvas.clientHeight
+    this.ctx.clearRect(0, 0, w, h)
+    this.drawChecker(w, h)
+
+    const slot = this.slots.get(this.selectedSlot)
+    const img = slot?.image
+    const { x, y, dw, dh } = this.imageRect()
     const css = getComputedStyle(document.documentElement)
     const emptyFill = css.getPropertyValue('--uv-empty').trim() || '#23262A'
     const textColor = css.getPropertyValue('--text').trim() || '#D6D9DD'
@@ -229,6 +289,35 @@ export class TexturePanel {
       this.drawUvOverlay(this.ctx, dw, dh, this.uvOpacity)
       this.ctx.restore()
     }
+
+    if (this.showUvMarker && this.hoverUv) {
+      this.drawMarkerDot(
+        x + (this.hoverUv.u / 256) * dw,
+        y + (this.hoverUv.v / 256) * dh,
+        4,
+        true
+      )
+    }
+    if (this.showUvMarker && this.pinnedUv) {
+      this.drawMarkerDot(
+        x + (this.pinnedUv.u / 256) * dw,
+        y + (this.pinnedUv.v / 256) * dh,
+        5,
+        false
+      )
+    }
+  }
+
+  private drawMarkerDot(cx: number, cy: number, r: number, soft: boolean): void {
+    this.ctx.beginPath()
+    this.ctx.arc(cx, cy, r, 0, Math.PI * 2)
+    this.ctx.fillStyle = this.markerColor
+    this.ctx.globalAlpha = soft ? 0.55 : 1
+    this.ctx.fill()
+    this.ctx.globalAlpha = 1
+    this.ctx.strokeStyle = contrastStroke(this.markerColor)
+    this.ctx.lineWidth = soft ? 1 : 2
+    this.ctx.stroke()
   }
 
   private bindCanvas(): void {
@@ -236,24 +325,57 @@ export class TexturePanel {
       e.preventDefault()
       const factor = e.deltaY < 0 ? 1.1 : 0.9
       this.zoom = Math.min(32, Math.max(0.2, this.zoom * factor))
-      this.draw()
+      this.requestDraw()
     })
     this.canvas.addEventListener('pointerdown', (e) => {
       this.dragging = true
       this.lastX = e.clientX
       this.lastY = e.clientY
+      this.downX = e.clientX
+      this.downY = e.clientY
       this.canvas.setPointerCapture(e.pointerId)
     })
     this.canvas.addEventListener('pointermove', (e) => {
+      const uv = this.clientToUv(e.clientX, e.clientY)
+      this.hoverUv = uv
+      this.onUvHover?.(uv)
+      this.requestDraw()
+
       if (!this.dragging) return
       this.panX += e.clientX - this.lastX
       this.panY += e.clientY - this.lastY
       this.lastX = e.clientX
       this.lastY = e.clientY
-      this.draw()
+      this.requestDraw()
     })
-    this.canvas.addEventListener('pointerup', () => {
+    this.canvas.addEventListener('pointerup', (e) => {
+      const wasDragging = this.dragging
       this.dragging = false
+      if (!wasDragging || e.button !== 0) return
+      const dist = Math.hypot(e.clientX - this.downX, e.clientY - this.downY)
+      if (dist >= 4) return
+      const uv = this.clientToUv(e.clientX, e.clientY)
+      if (!uv) return
+      if (this.pinnedUv) {
+        const { x, y, dw, dh } = this.imageRect()
+        const px = x + (this.pinnedUv.u / 256) * dw
+        const py = y + (this.pinnedUv.v / 256) * dh
+        const rect = this.canvas.getBoundingClientRect()
+        const cx = e.clientX - rect.left
+        const cy = e.clientY - rect.top
+        if (Math.hypot(cx - px, cy - py) < 6) {
+          this.clearPin()
+          return
+        }
+      }
+      this.pinnedUv = uv
+      this.onUvPin?.(uv)
+      this.requestDraw()
+    })
+    this.canvas.addEventListener('pointerleave', () => {
+      this.hoverUv = null
+      this.onUvHover?.(null)
+      this.requestDraw()
     })
   }
 

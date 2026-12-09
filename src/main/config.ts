@@ -29,12 +29,18 @@ function parseUiTheme(v: unknown): UiTheme {
     : 'unreal'
 }
 
+function parseHexColor(v: unknown, fallback: string): string {
+  return typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : fallback
+}
+
 export function loadConfig(): AppConfig {
   const defaults: AppConfig = {
     gameDir: DEFAULT_GAME_DIR,
     lastExportDir: null,
     lightingMode: 'matte',
-    uiTheme: 'unreal'
+    uiTheme: 'unreal',
+    markerColor: '#ff2a2a',
+    meshDefaultColor: '#a0a0a0'
   }
   try {
     const raw = fs.readFileSync(configPath(), 'utf8')
@@ -46,7 +52,9 @@ export function loadConfig(): AppConfig {
           ? parsed.lastExportDir
           : null,
       lightingMode: parseLightingMode(parsed.lightingMode),
-      uiTheme: parseUiTheme(parsed.uiTheme)
+      uiTheme: parseUiTheme(parsed.uiTheme),
+      markerColor: parseHexColor(parsed.markerColor, defaults.markerColor),
+      meshDefaultColor: parseHexColor(parsed.meshDefaultColor, defaults.meshDefaultColor)
     }
   } catch {
     return defaults
