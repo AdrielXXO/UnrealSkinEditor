@@ -758,6 +758,31 @@ label.tool-toggle:hover {
   display: block;
 }
 
+.vp-view-labels {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.vp-view-labels[hidden] {
+  display: none;
+}
+
+.vp-view-label {
+  text-align: center;
+  padding-top: 8px;
+  font-size: 11px;
+  color: var(--text-2);
+  border-right: 1px solid var(--border);
+}
+
+.vp-view-label:last-child {
+  border-right: 0;
+}
+
 .vp-overlay {
   position: absolute;
   top: 8px;
@@ -840,9 +865,33 @@ label.tool-toggle:hover {
   font-size: var(--fs-label);
 }
 
-.transport #frameSlider {
+.transport .frame-slider-wrap {
+  position: relative;
   flex: 1;
   min-width: 80px;
+  display: flex;
+  align-items: center;
+}
+
+.transport #frameSlider {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  position: relative;
+  z-index: 1;
+}
+
+.transport .ab-range {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 10px;
+  border-top: 1px solid var(--accent-line);
+  border-bottom: 1px solid var(--accent-line);
+  background: transparent;
+  pointer-events: none;
+  z-index: 0;
+  box-sizing: border-box;
 }
 
 .sec {

@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { TrackballControls } from 'three/examples/jsm/controls/TrackballControls.js'
-import type { LightingMode, MarkerMode, MeshData, MeshTriangleData } from '@shared/types'
+import type { LightingMode, MarkerMode, MeshData, MeshTriangleData, ViewMode } from '@shared/types'
 import {
   buildUvIndex,
   flagSet,
@@ -131,6 +131,8 @@ export class MeshViewer {
   private sequenceIndex = 0
   private sequenceTime = 0
   private scrubbing = false
+  private loopA: number | null = null
+  private loopB: number | null = null
   wireframe = false
   autoRotate = false
   softFilter = true
@@ -138,11 +140,20 @@ export class MeshViewer {
   private timer = new THREE.Timer()
   private uvMarkShaderDisabled = false
 
+  private viewMode: ViewMode = 'single'
+  private tripleCams: [THREE.PerspectiveCamera, THREE.PerspectiveCamera, THREE.PerspectiveCamera]
+  private tripleCenter = new THREE.Vector3()
+  private tripleDist = 120
+  private tripleDistDefault = 120
+  private canvasCssW = 1
+  private canvasCssH = 1
+
   private rollKeys = new Set<'KeyQ' | 'KeyE'>()
   private pointerInside = false
   private ctrlRollActive = false
   private ctrlRollLastX = 0
   private ctrlHeld = false
+  private onWheelTriple = (e: WheelEvent): void => this.handleWheelTriple(e)
 
   private uvIndexCache = new Map<number, UvIndex>()
   private markersVisible = true
@@ -218,6 +229,13 @@ export class MeshViewer {
     this.camera = new THREE.PerspectiveCamera(45, 1, 1, 10000)
     this.camera.position.set(120, 0, 0)
     this.camera.up.set(0, 1, 0)
+
+    this.tripleCams = [
+      new THREE.PerspectiveCamera(45, 1, 1, 10000),
+      new THREE.PerspectiveCamera(45, 1, 1, 10000),
+      new THREE.PerspectiveCamera(45, 1, 1, 10000)
+    ]
+    for (const cam of this.tripleCams) cam.up.set(0, 1, 0)
 
     this.controls = new TrackballControls(this.camera, canvas)
     this.controls.rotateSpeed = 3
@@ -600,6 +618,8 @@ export class MeshViewer {
     )
     if (this.sequenceIndex < 0) this.sequenceIndex = 0
     this.sequenceTime = 0
+    this.loopA = null
+    this.loopB = null
 
     const builds = new Map<MaterialModeKey, GroupBuild>()
 
@@ -663,7 +683,52 @@ export class MeshViewer {
   setSequence(index: number): void {
     this.sequenceIndex = index
     this.sequenceTime = 0
+    this.loopA = null
+    this.loopB = null
     this.applyFrame(this.currentFrame())
+  }
+
+  setLoopRange(a: number | null, b: number | null): void {
+    this.loopA = a
+    this.loopB = b
+  }
+
+  getLoopRange(): { a: number | null; b: number | null } {
+    return { a: this.loopA, b: this.loopB }
+  }
+
+  stepFrame(delta: number): void {
+    this.playing = false
+    const count = this.sequenceFrameCount()
+    if (count <= 0) {
+      this.applyFrame(this.currentFrame())
+      return
+    }
+    let frame = Math.floor(this.sequenceTime) + delta
+    const range = this.activeLoopRange(count)
+    if (this.loop) {
+      if (range) {
+        const len = range.b - range.a + 1
+        frame = range.a + ((((frame - range.a) % len) + len) % len)
+      } else {
+        frame = ((frame % count) + count) % count
+      }
+    } else if (range) {
+      frame = Math.min(Math.max(frame, range.a), range.b)
+    } else {
+      frame = Math.min(Math.max(frame, 0), count - 1)
+    }
+    this.sequenceTime = frame
+    this.applyFrame(this.currentFrame())
+  }
+
+  private activeLoopRange(count: number): { a: number; b: number } | null {
+    if (this.loopA == null || this.loopB == null || this.loopA > this.loopB) return null
+    if (count <= 0) return null
+    const a = Math.max(0, Math.min(this.loopA, count - 1))
+    const b = Math.max(0, Math.min(this.loopB, count - 1))
+    if (a > b) return null
+    return { a, b }
   }
 
   getSequenceIndex(): number {
@@ -712,7 +777,64 @@ export class MeshViewer {
   resetView(): void {
     this.rollKeys.clear()
     this.ctrlRollActive = false
+    this.tripleDist = this.tripleDistDefault
     this.frameCamera()
+  }
+
+  getViewMode(): ViewMode {
+    return this.viewMode
+  }
+
+  setViewMode(mode: ViewMode): void {
+    if (this.viewMode === mode) return
+    this.viewMode = mode
+    if (mode === 'triple') {
+      this.controls.enabled = false
+      this.rollKeys.clear()
+      this.ctrlRollActive = false
+      this.canvas.addEventListener('wheel', this.onWheelTriple, { passive: false })
+      this.refreshTripleDistanceFromBounds()
+      this.layoutTripleCameras()
+    } else {
+      this.controls.enabled = true
+      this.canvas.removeEventListener('wheel', this.onWheelTriple)
+      this.renderer.setScissorTest(false)
+      this.renderer.setViewport(0, 0, this.canvasCssW, this.canvasCssH)
+      this.controls.handleResize()
+    }
+    this.updateCursor()
+  }
+
+  pickView(
+    clientX: number,
+    clientY: number
+  ): { camera: THREE.Camera; ndc: THREE.Vector2 } | null {
+    const rect = this.canvas.getBoundingClientRect()
+    if (
+      clientX < rect.left ||
+      clientX > rect.right ||
+      clientY < rect.top ||
+      clientY > rect.bottom
+    ) {
+      return null
+    }
+    const x = clientX - rect.left
+    const y = clientY - rect.top
+    const w = Math.max(1, rect.width)
+    const h = Math.max(1, rect.height)
+    if (this.viewMode === 'single') {
+      return {
+        camera: this.camera,
+        ndc: new THREE.Vector2((x / w) * 2 - 1, -(y / h) * 2 + 1)
+      }
+    }
+    const col = w / 3
+    const i = Math.min(2, Math.max(0, Math.floor(x / col)))
+    const lx = x - i * col
+    return {
+      camera: this.tripleCams[i],
+      ndc: new THREE.Vector2((lx / col) * 2 - 1, -(y / h) * 2 + 1)
+    }
   }
 
   setUvMarkersVisible(v: boolean): void {
@@ -769,14 +891,20 @@ export class MeshViewer {
     const parent = this.canvas.parentElement
     const w = Math.max(1, parent?.clientWidth || this.canvas.clientWidth || 640)
     const h = Math.max(1, parent?.clientHeight || this.canvas.clientHeight || 480)
+    this.canvasCssW = w
+    this.canvasCssH = h
     this.renderer.setSize(w, h, false)
     this.camera.aspect = w / h
     this.camera.updateProjectionMatrix()
     this.controls.handleResize()
+    if (this.viewMode === 'triple') {
+      this.layoutTripleCameras()
+    }
   }
 
   dispose(): void {
     cancelAnimationFrame(this.animId)
+    this.canvas.removeEventListener('wheel', this.onWheelTriple)
     this.unbindInput()
     this.clearSlotTextures()
     this.clearOriginals()
@@ -926,14 +1054,16 @@ export class MeshViewer {
   private updateMarkerPositions(): void {
     const blend = this.frameBlend()
     if (!blend || !this.meshData) return
-    this.placeHits(this.hoverHits, this.hoverPool, false, blend)
-    this.placeHits(this.pinHits, this.pinPool, true, blend)
+    this.placeHits(this.hoverHits, this.hoverPool, blend)
+    this.placeHits(this.pinHits, this.pinPool, blend)
+    this.updateMarkerScales(
+      this.viewMode === 'triple' ? this.tripleCams[0] : this.camera
+    )
   }
 
   private placeHits(
     hits: UvHit[],
     pool: MarkerItem[],
-    withRing: boolean,
     blend: { f0: number; f1: number; t: number }
   ): void {
     for (let i = 0; i < pool.length; i++) {
@@ -954,17 +1084,36 @@ export class MeshViewer {
         .addScaledVector(p2, hit.b2)
         .addScaledVector(p3, hit.b3)
       const world = this.meshRoot.localToWorld(local)
-      const scale = this.camera.position.distanceTo(world) * 0.012 * (withRing ? 1.4 : 1)
       for (const m of [item.solid, item.ghost]) {
         m.visible = true
         m.position.copy(world)
-        m.scale.setScalar(scale)
       }
       if (item.ring) {
         item.ring.visible = true
         item.ring.position.copy(world)
+      }
+    }
+  }
+
+  private updateMarkerScales(camera: THREE.Camera): void {
+    this.scaleMarkerPool(this.hoverPool, camera, false)
+    this.scaleMarkerPool(this.pinPool, camera, true)
+  }
+
+  private scaleMarkerPool(
+    pool: MarkerItem[],
+    camera: THREE.Camera,
+    withRing: boolean
+  ): void {
+    for (const item of pool) {
+      if (!item.solid.visible) continue
+      const scale =
+        camera.position.distanceTo(item.solid.position) * 0.012 * (withRing ? 1.4 : 1)
+      item.solid.scale.setScalar(scale)
+      item.ghost.scale.setScalar(scale)
+      if (item.ring) {
         item.ring.scale.setScalar(scale)
-        item.ring.quaternion.copy(this.camera.quaternion)
+        item.ring.quaternion.copy(camera.quaternion)
       }
     }
   }
@@ -1011,6 +1160,7 @@ export class MeshViewer {
       this.ctrlHeld = true
       this.updateCursor()
     }
+    if (this.viewMode === 'triple') return
     if (this.isTypingTarget(e.target)) return
     if (e.ctrlKey || e.altKey || e.metaKey) return
     if (e.code !== 'KeyQ' && e.code !== 'KeyE') return
@@ -1029,6 +1179,7 @@ export class MeshViewer {
   }
 
   private handleCtrlPointerDown(e: PointerEvent): void {
+    if (this.viewMode === 'triple') return
     if (e.button !== 0 || !e.ctrlKey) return
     e.stopImmediatePropagation()
     e.preventDefault()
@@ -1061,8 +1212,22 @@ export class MeshViewer {
   }
 
   private updateCursor(): void {
+    if (this.viewMode === 'triple') {
+      this.canvas.style.cursor = ''
+      return
+    }
     this.canvas.style.cursor =
       this.ctrlRollActive || (this.ctrlHeld && this.pointerInside) ? 'ew-resize' : ''
+  }
+
+  private handleWheelTriple(e: WheelEvent): void {
+    if (this.viewMode !== 'triple') return
+    e.preventDefault()
+    const factor = e.deltaY > 0 ? 1.1 : 0.9
+    const min = this.tripleDistDefault * 0.15
+    const max = this.tripleDistDefault * 8
+    this.tripleDist = Math.min(max, Math.max(min, this.tripleDist * factor))
+    this.placeTripleCameras()
   }
 
   private rollCamera(angle: number): void {
@@ -1142,6 +1307,57 @@ export class MeshViewer {
     return box
   }
 
+  private distanceForAspect(aspect: number): number {
+    const box = this.computeFrameBounds()
+    if (box.isEmpty()) return this.tripleDistDefault
+    const size = box.getSize(new THREE.Vector3())
+    const tanH = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))
+    return (
+      size.x / 2 +
+      1.25 * Math.max(size.y / (2 * tanH), size.z / (2 * tanH * Math.max(aspect, 0.01)))
+    )
+  }
+
+  private refreshTripleDistanceFromBounds(): void {
+    const aspect = this.canvasCssW / 3 / Math.max(this.canvasCssH, 1)
+    this.tripleDistDefault = this.distanceForAspect(aspect)
+    this.tripleDist = this.tripleDistDefault
+  }
+
+  private layoutTripleCameras(): void {
+    const aspect = this.canvasCssW / 3 / Math.max(this.canvasCssH, 1)
+    for (const cam of this.tripleCams) {
+      cam.aspect = aspect
+      cam.fov = this.camera.fov
+    }
+    this.placeTripleCameras()
+  }
+
+  private placeTripleCameras(): void {
+    const box = this.computeFrameBounds()
+    if (box.isEmpty()) return
+    const size = box.getSize(new THREE.Vector3())
+    const center = box.getCenter(this.tripleCenter)
+    const maxDim = Math.max(size.x, size.y, size.z, 1)
+    const near = Math.max(0.1, maxDim / 200)
+    const far = Math.max(1000, maxDim * 50)
+    const d = this.tripleDist
+    const placements: Array<[number, number, number]> = [
+      [center.x + d, center.y, center.z],
+      [center.x, center.y, center.z + d],
+      [center.x - d, center.y, center.z]
+    ]
+    for (let i = 0; i < 3; i++) {
+      const cam = this.tripleCams[i]
+      cam.up.set(0, 1, 0)
+      cam.position.set(placements[i][0], placements[i][1], placements[i][2])
+      cam.near = near
+      cam.far = far
+      cam.lookAt(center)
+      cam.updateProjectionMatrix()
+    }
+  }
+
   private frameCamera(): void {
     this.camera.up.set(0, 1, 0)
     this.meshRoot.rotation.set(0, 0, 0)
@@ -1151,10 +1367,7 @@ export class MeshViewer {
     const size = box.getSize(new THREE.Vector3())
     const center = box.getCenter(new THREE.Vector3())
     const maxDim = Math.max(size.x, size.y, size.z, 1)
-    const tanH = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))
-    const dist =
-      size.x / 2 +
-      1.25 * Math.max(size.y / (2 * tanH), size.z / (2 * tanH * this.camera.aspect))
+    const dist = this.distanceForAspect(this.camera.aspect)
 
     this.gridY = box.min.y
     this.grid.position.y = this.gridY
@@ -1166,6 +1379,30 @@ export class MeshViewer {
     this.camera.updateProjectionMatrix()
     this.camera.lookAt(center)
     this.controls.update()
+
+    this.refreshTripleDistanceFromBounds()
+    this.layoutTripleCameras()
+  }
+
+  private renderViews(): void {
+    if (this.viewMode === 'triple') {
+      const w = this.canvasCssW
+      const h = this.canvasCssH
+      const col = w / 3
+      this.renderer.setScissorTest(true)
+      for (let i = 0; i < 3; i++) {
+        const x = Math.floor(i * col)
+        const cw = (i === 2 ? w : Math.floor((i + 1) * col)) - x
+        this.renderer.setViewport(x, 0, cw, h)
+        this.renderer.setScissor(x, 0, cw, h)
+        this.updateMarkerScales(this.tripleCams[i])
+        this.renderer.render(this.scene, this.tripleCams[i])
+      }
+      return
+    }
+    this.renderer.setScissorTest(false)
+    this.renderer.setViewport(0, 0, this.canvasCssW, this.canvasCssH)
+    this.renderer.render(this.scene, this.camera)
   }
 
   private paintPlaceholder(hex: string): void {
@@ -1182,7 +1419,7 @@ export class MeshViewer {
       this.meshRoot.rotation.y += dt * 0.4
     }
 
-    if (this.rollKeys.size > 0) {
+    if (this.viewMode !== 'triple' && this.rollKeys.size > 0) {
       const mul = this.shiftHeld ? 0.25 : 1
       if (this.rollKeys.has('KeyE')) this.rollCamera(-ROLL_SPEED * dt * mul)
       if (this.rollKeys.has('KeyQ')) this.rollCamera(+ROLL_SPEED * dt * mul)
@@ -1194,11 +1431,28 @@ export class MeshViewer {
       const count =
         seq && seq.frameCount > 0 ? seq.frameCount : this.meshData.animFrames
       this.sequenceTime += dt * rate
+      const range = this.activeLoopRange(count)
       if (this.loop) {
-        if (count > 0) this.sequenceTime %= count
-      } else if (this.sequenceTime >= count) {
-        this.sequenceTime = Math.max(0, count - 0.0001)
-        this.playing = false
+        if (range) {
+          const span = range.b + 1 - range.a
+          if (span > 0) {
+            let t = this.sequenceTime
+            if (t < range.a) t = range.a
+            if (t >= range.b + 1) {
+              t = range.a + ((t - range.a) % span)
+            }
+            this.sequenceTime = t
+          }
+        } else if (count > 0) {
+          this.sequenceTime %= count
+        }
+      } else {
+        const limit = range ? range.b + 1 : count
+        if (range && this.sequenceTime < range.a) this.sequenceTime = range.a
+        if (this.sequenceTime >= limit) {
+          this.sequenceTime = Math.max(0, limit - 0.0001)
+          this.playing = false
+        }
       }
       this.applyFrame(this.currentFrame())
     }
@@ -1207,7 +1461,7 @@ export class MeshViewer {
       this.updateMarkerPositions()
     }
 
-    this.controls.update()
-    this.renderer.render(this.scene, this.camera)
+    if (this.viewMode === 'single') this.controls.update()
+    this.renderViews()
   }
 }

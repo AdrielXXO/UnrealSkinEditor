@@ -80,9 +80,15 @@ app.innerHTML =
     <div class="viewport-wrap">
       <canvas id="viewport"></canvas>
       <div class="drop-hint vp-drop-hint"></div>
+      <div class="vp-view-labels" hidden>
+        <div class="vp-view-label">Frente</div>
+        <div class="vp-view-label">Perfil</div>
+        <div class="vp-view-label">Espalda</div>
+      </div>
       <div class="vp-overlay left">
         <button id="btnReset" type="button" class="ib lg" title="Reset vista (R)">${icon('reset')}</button>
         <button id="btnAutoRot" type="button" class="ib lg" title="Auto-rotar">${icon('rot')}</button>
+        <button id="btnViewMode" type="button" class="ib lg" title="Vista de 3 ángulos (V)">${icon('cols3')}</button>
         <span class="sep"></span>
         <label class="tool-toggle ib" title="Wireframe"><input id="chkWire" type="checkbox" />${icon('wire')}</label>
         <label class="tool-toggle ib" title="Grilla"><input id="chkGrid" type="checkbox" checked />${icon('grid')}</label>
@@ -109,8 +115,18 @@ app.innerHTML =
       <div id="vpInfo">—</div>
     </div>
     <div class="transport">
+      <button id="btnStepBack" type="button" class="ib" title="Frame anterior (,)" aria-label="Frame anterior (,)">${icon('stepback')}</button>
       <button id="btnPlay" type="button" class="ib" title="Pausa (Espacio)" aria-label="Pausa (Espacio)">${icon('pause')}</button>
-      <input id="frameSlider" type="range" min="0" max="0" value="0" />
+      <button id="btnStepFwd" type="button" class="ib" title="Frame siguiente (.)" aria-label="Frame siguiente (.)">${icon('stepfwd')}</button>
+      <span class="sep"></span>
+      <button id="btnMarkA" type="button" class="ib" title="Marcar inicio del tramo ([)">A</button>
+      <button id="btnMarkB" type="button" class="ib" title="Marcar fin del tramo (])">B</button>
+      <button id="btnClearAB" type="button" class="ib" title="Quitar tramo (\\)">×</button>
+      <span class="sep"></span>
+      <div class="frame-slider-wrap">
+        <div class="ab-range" hidden></div>
+        <input id="frameSlider" type="range" min="0" max="0" value="0" />
+      </div>
       <span id="frameLabel">0 / 0</span>
       <span class="sep"></span>
       <label>Vel.
@@ -309,6 +325,49 @@ function setPlayState(playing: boolean): void {
 function togglePlay(): void {
   viewer.playing = !viewer.playing
   setPlayState(viewer.playing)
+}
+
+function stepAnim(delta: number): void {
+  viewer.stepFrame(delta)
+  setPlayState(false)
+  updateFrameUi()
+}
+
+function markLoopEnd(which: 'a' | 'b'): void {
+  const cur = viewer.getLoopRange()
+  const frame = viewer.sequenceLocalFrame()
+  if (which === 'a') viewer.setLoopRange(frame, cur.b)
+  else viewer.setLoopRange(cur.a, frame)
+  updateFrameUi()
+}
+
+function clearLoopRange(): void {
+  viewer.setLoopRange(null, null)
+  updateFrameUi()
+}
+
+function syncViewModeUi(): void {
+  const triple = viewer.getViewMode() === 'triple'
+  document.getElementById('btnViewMode')!.classList.toggle('on', triple)
+  document.querySelector('.viewport-wrap')!.classList.toggle('view-triple', triple)
+  const labels = document.querySelector('.vp-view-labels') as HTMLElement
+  labels.hidden = !triple
+}
+
+async function toggleViewMode(): Promise<void> {
+  const next = viewer.getViewMode() === 'triple' ? 'single' : 'triple'
+  viewer.setViewMode(next)
+  syncViewModeUi()
+  await api.setConfig({ viewMode: next })
+}
+
+function isTransportShortcutBlocked(e: KeyboardEvent): boolean {
+  if (e.ctrlKey || e.altKey || e.metaKey) return true
+  const t = e.target as HTMLElement | null
+  if (!t) return false
+  return !!t.closest(
+    'input, textarea, select, button, [contenteditable="true"], [tabindex], [role="menuitem"], [role="separator"]'
+  )
 }
 
 function resolveDropSlot(): number {
@@ -532,6 +591,8 @@ async function refreshConfig(): Promise<void> {
   document.getElementById('markerRadiusVal')!.textContent = `${cfg.markerRadius}%`
   texPanel.markerRadius = cfg.markerRadius
   viewer.setUvMarkerRadius(cfg.markerRadius)
+  viewer.setViewMode(cfg.viewMode)
+  syncViewModeUi()
   updateMarkerTag()
   texPanel.draw()
 }
@@ -757,6 +818,20 @@ function updateFrameUi(): void {
   slider.max = String(Math.max(0, total - 1))
   slider.value = String(local)
   document.getElementById('frameLabel')!.textContent = `${local} / ${Math.max(0, total - 1)}`
+  const ab = document.querySelector('.ab-range') as HTMLElement
+  const range = viewer.getLoopRange()
+  if (
+    range.a != null &&
+    range.b != null &&
+    range.a <= range.b &&
+    total > 0
+  ) {
+    ab.hidden = false
+    ab.style.left = `${(range.a / total) * 100}%`
+    ab.style.width = `${((range.b - range.a + 1) / total) * 100}%`
+  } else {
+    ab.hidden = true
+  }
   const slot = texPanel.selectedSlot
   document.getElementById('vpInfo')!.textContent =
     currentMesh
@@ -1181,10 +1256,24 @@ document.getElementById('seqSelect')!.addEventListener('change', (e) => {
   updateFrameUi()
 })
 document.getElementById('btnPlay')!.addEventListener('click', () => togglePlay())
+document.getElementById('btnStepBack')!.addEventListener('click', () => stepAnim(-1))
+document.getElementById('btnStepFwd')!.addEventListener('click', () => stepAnim(1))
+document.getElementById('btnMarkA')!.addEventListener('click', () => markLoopEnd('a'))
+document.getElementById('btnMarkB')!.addEventListener('click', () => markLoopEnd('b'))
+document.getElementById('btnClearAB')!.addEventListener('click', () => clearLoopRange())
+document.getElementById('btnViewMode')!.addEventListener('click', () => {
+  void toggleViewMode()
+})
 document.getElementById('speed')!.addEventListener('input', (e) => {
   const v = Number((e.target as HTMLInputElement).value)
   viewer.speed = v
   document.getElementById('speedVal')!.textContent = `${v.toFixed(1)}×`
+})
+document.getElementById('speed')!.addEventListener('dblclick', () => {
+  const speed = document.getElementById('speed') as HTMLInputElement
+  speed.value = '1'
+  viewer.speed = 1
+  document.getElementById('speedVal')!.textContent = '1.0×'
 })
 document.getElementById('chkLoop')!.addEventListener('change', (e) => {
   viewer.loop = (e.target as HTMLInputElement).checked
@@ -1270,16 +1359,7 @@ window.addEventListener('keydown', (e) => {
   const tag = (e.target as HTMLElement).tagName
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
   if (e.code === 'Space' || e.key === ' ') {
-    if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return
-    const t = e.target as HTMLElement | null
-    if (
-      t &&
-      t.closest(
-        'input, textarea, select, button, [contenteditable="true"], [tabindex], [role="menuitem"], [role="separator"]'
-      )
-    ) {
-      return
-    }
+    if (e.repeat || isTransportShortcutBlocked(e)) return
     e.preventDefault()
     togglePlay()
     return
@@ -1290,6 +1370,37 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.key === 'r' || e.key === 'R') {
     viewer.resetView()
+    return
+  }
+  if (isTransportShortcutBlocked(e) || e.repeat) return
+  if (e.key === ',' || e.code === 'Comma') {
+    e.preventDefault()
+    stepAnim(e.shiftKey ? -10 : -1)
+    return
+  }
+  if (e.key === '.' || e.code === 'Period') {
+    e.preventDefault()
+    stepAnim(e.shiftKey ? 10 : 1)
+    return
+  }
+  if (e.key === '[') {
+    e.preventDefault()
+    markLoopEnd('a')
+    return
+  }
+  if (e.key === ']') {
+    e.preventDefault()
+    markLoopEnd('b')
+    return
+  }
+  if (e.key === '\\') {
+    e.preventDefault()
+    clearLoopRange()
+    return
+  }
+  if (e.key === 'v' || e.key === 'V') {
+    e.preventDefault()
+    void toggleViewMode()
   }
 })
 window.addEventListener('resize', () => {

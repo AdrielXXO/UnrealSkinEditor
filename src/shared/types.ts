@@ -37,6 +37,8 @@ export interface LayoutConfig {
   sections: Record<string, boolean>
 }
 
+export type ViewMode = 'single' | 'triple'
+
 export interface AppConfig {
   gameDir: string
   lastExportDir: string | null
@@ -46,6 +48,7 @@ export interface AppConfig {
   meshDefaultColor: string
   markerMode: MarkerMode
   markerRadius: number
+  viewMode: ViewMode
   layout: LayoutConfig
 }
 
@@ -66,6 +69,7 @@ export const DEFAULT_LAYOUT: LayoutConfig = {
 export const LIGHTING_MODES: LightingMode[] = ['matte', 'shiny', 'unlit']
 export const UI_THEMES: UiTheme[] = ['unreal', 'classic']
 export const MARKER_MODES: MarkerMode[] = ['2d', '3d', 'both']
+export const VIEW_MODES: ViewMode[] = ['single', 'triple']
 
 export interface PackageMeshSummary {
   objectName: string

@@ -8,11 +8,13 @@ import {
   LIGHTING_MODES,
   MARKER_MODES,
   UI_THEMES,
+  VIEW_MODES,
   type AppConfig,
   type LayoutConfig,
   type LightingMode,
   type MarkerMode,
-  type UiTheme
+  type UiTheme,
+  type ViewMode
 } from '@shared/types'
 
 const CONFIG_FILE = 'config.json'
@@ -38,6 +40,12 @@ function parseMarkerMode(v: unknown): MarkerMode {
   return typeof v === 'string' && (MARKER_MODES as string[]).includes(v)
     ? (v as MarkerMode)
     : '2d'
+}
+
+function parseViewMode(v: unknown): ViewMode {
+  return typeof v === 'string' && (VIEW_MODES as string[]).includes(v)
+    ? (v as ViewMode)
+    : 'single'
 }
 
 function parseHexColor(v: unknown, fallback: string): string {
@@ -83,6 +91,7 @@ export function loadConfig(): AppConfig {
     meshDefaultColor: '#a0a0a0',
     markerMode: '2d',
     markerRadius: 3,
+    viewMode: 'single',
     layout: { ...DEFAULT_LAYOUT, sections: { ...DEFAULT_LAYOUT.sections } }
   }
   try {
@@ -100,6 +109,7 @@ export function loadConfig(): AppConfig {
       meshDefaultColor: parseHexColor(parsed.meshDefaultColor, defaults.meshDefaultColor),
       markerMode: parseMarkerMode(parsed.markerMode),
       markerRadius: parseMarkerRadius(parsed.markerRadius),
+      viewMode: parseViewMode(parsed.viewMode),
       layout: parseLayout(parsed.layout)
     }
   } catch {
